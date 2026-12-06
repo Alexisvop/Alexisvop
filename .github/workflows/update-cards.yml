@@ -10,7 +10,7 @@ on:
         required: false
         default: ""
         type: choice
-        options: ["", "first", "green", "neofetch"]
+        options: ["", "first", "green", "neofetch", "rpg"]
   push:
     branches: [main]
     paths: ["scripts/**", ".github/workflows/update-cards.yml"]
@@ -37,6 +37,8 @@ jobs:
           # Optional PROFILE_TOKEN (PAT) also counts private contributions.
           GH_TOKEN: ${{ secrets.PROFILE_TOKEN || secrets.GITHUB_TOKEN }}
           THEME: ${{ inputs.theme }}
+          # pushes only refresh data; rotation happens on the schedule or by hand
+          KEEP_THEME: ${{ github.event_name == 'push' && '1' || '' }}
       - name: Commit changes
         run: |
           git config user.name "github-actions[bot]"

@@ -47,7 +47,12 @@ query($login: String!) {
     repositories(first: 100, ownerAffiliations: OWNER, privacy: PUBLIC, isFork: false) {
       totalCount nodes { ...R }
     }
-    contributionsCollection { contributionCalendar {
+    pullRequests(states: OPEN, first: 5, orderBy: {field: CREATED_AT, direction: DESC}) {
+      totalCount nodes { title url repository { nameWithOwner } }
+    }
+    contributionsCollection {
+      totalCommitContributions totalPullRequestContributions totalPullRequestReviewContributions
+      contributionCalendar {
       totalContributions
       weeks { contributionDays { contributionCount contributionLevel date } }
     } }
@@ -510,14 +515,14 @@ def lang_icon(x, y, name, color, s=16):
             f'font-size="{fs}" font-weight="800" fill="{"#0d1117" if lum > .55 else "#ffffff"}">{esc(label)}</text>')
 
 
-def window(w, h, body, label, css="", titlebar=True, border=N_LINE):
+def window(w, h, body, label, css="", titlebar=True, border=N_LINE, bg=N_BG):
     bar = (f'<path d="M1 13 a12 12 0 0 1 12 -12 H{w - 13} a12 12 0 0 1 12 12 V30 H1 Z" fill="{N_BAR}"/>'
            f'<circle cx="20" cy="15.5" r="5" fill="#ff5f56"/><circle cx="37" cy="15.5" r="5" fill="#ffbd2e"/>'
            f'<circle cx="54" cy="15.5" r="5" fill="#27c93f"/>') if titlebar else ""
     return f"""<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" role="img" aria-label="{esc(label)}">
 <title>{esc(label)}</title>
 <style>{BASE_CSS}{css}</style>
-<rect x="1" y="1" width="{w - 2}" height="{h - 2}" rx="12" fill="{N_BG}"/>
+<rect x="1" y="1" width="{w - 2}" height="{h - 2}" rx="12" fill="{bg}"/>
 {bar}
 {body}
 <rect x="1" y="1" width="{w - 2}" height="{h - 2}" rx="12" fill="none" stroke="{border}"/>
@@ -663,30 +668,213 @@ def cat_languages_card(langs):
     return window(w, h, "\n".join(body), "Languages: " + ", ".join(f"{n} {p:.0f}%" for n, p, _ in rows))
 
 
-def gitlog_card(cal, stats, weeks_shown=26):
-    w, h = 900, 262
-    levels = {"NONE": "#161b22", "FIRST_QUARTILE": "#0e4429", "SECOND_QUARTILE": "#006d32",
+def streak_panel(cal, facts, x0, y0, t0, weeks_shown=26, empty="#161b22"):
+    """Last `weeks_shown` weeks of contributions plus three big facts to the right."""
+    levels = {"NONE": empty, "FIRST_QUARTILE": "#0e4429", "SECOND_QUARTILE": "#006d32",
               "THIRD_QUARTILE": "#26a641", "FOURTH_QUARTILE": "#39d353"}
-    cmd, t0 = typed_command(40, 66, [("$ ", N_GREEN, True)], f"git log --since={weeks_shown}.weeks", uid="log")
-    body = [cmd]
-    step, cell, x0, y0 = 14.5, 11.5, 40, 98
+    step, cell, out = 14.5, 11.5, []
     for wi, week in enumerate(cal["weeks"][-weeks_shown:]):
         for day in week["contributionDays"]:
             wd = datetime.fromisoformat(day["date"]).isoweekday() % 7
-            body.append(f'<rect class="fi" style="animation-delay:{t0 + wi * .03:.2f}s" x="{x0 + wi * step:.1f}" '
-                        f'y="{y0 + wd * step:.1f}" width="{cell}" height="{cell}" rx="2.5" fill="{levels[day["contributionLevel"]]}">'
-                        f'<title>{day["contributionCount"]} on {day["date"]}</title></rect>')
-    facts = [("STREAK", plural(stats["streak"], "day")), ("LONGEST", plural(stats["best"], "day")),
-             ("CONTRIBUTIONS · 1Y", stats["contrib"])]
+            out.append(f'<rect class="fi" style="animation-delay:{t0 + wi * .03:.2f}s" x="{x0 + wi * step:.1f}" '
+                       f'y="{y0 + wd * step:.1f}" width="{cell}" height="{cell}" rx="2.5" fill="{levels[day["contributionLevel"]]}">'
+                       f'<title>{day["contributionCount"]} on {day["date"]}</title></rect>')
     sx = x0 + weeks_shown * step + 60
     for i, (k, v) in enumerate(facts):
-        y = 104 + i * 50
-        body.append(f'<g class="fu" style="animation-delay:{t0 + .3 + i * .15:.2f}s">'
-                    + mono_text(sx, y, k, 9.5, N_MUTED, 'letter-spacing="1.5"', fit=False)
-                    + f'<text x="{sx}" y="{y + 24}" font-family="{SANS}" font-size="21" font-weight="700" fill="{N_TEXT}">{esc(v)}</text>'
-                    + '</g>')
-    return window(w, h, "\n".join(body), f"Streak {stats['streak']}d, longest {stats['best']}d, "
-                                         f"{stats['contrib']} contributions in the last year")
+        y = y0 + 6 + i * 50
+        out.append(f'<g class="fu" style="animation-delay:{t0 + .3 + i * .15:.2f}s">'
+                   + mono_text(sx, y, k, 9.5, N_MUTED, 'letter-spacing="1.5"', fit=False)
+                   + f'<text x="{sx}" y="{y + 24}" font-family="{SANS}" font-size="21" font-weight="700" fill="{N_TEXT}">{esc(v)}</text>'
+                   + '</g>')
+    return "".join(out)
+
+
+def gitlog_card(cal, stats, weeks_shown=26):
+    w, h = 900, 262
+    cmd, t0 = typed_command(40, 66, [("$ ", N_GREEN, True)], f"git log --since={weeks_shown}.weeks", uid="log")
+    facts = [("STREAK", plural(stats["streak"], "day")), ("LONGEST", plural(stats["best"], "day")),
+             ("CONTRIBUTIONS · 1Y", stats["contrib"])]
+    body = cmd + streak_panel(cal, facts, 40, 98, t0, weeks_shown)
+    return window(w, h, body, f"Streak {stats['streak']}d, longest {stats['best']}d, "
+                              f"{stats['contrib']} contributions in the last year")
+
+
+# ── RPG theme (assets/rpg/) ─────────────────────────────────────────────────
+GOLD = "#e3b341"
+CLASSES = {"Python": "Wizard", "JavaScript": "Rogue", "TypeScript": "Paladin", "C": "Warrior",
+           "C++": "Knight", "Shell": "Ranger", "HTML": "Bard", "CSS": "Illusionist", "Java": "Cleric",
+           "Go": "Monk", "Rust": "Berserker", "TeX": "Scribe"}
+FONT5X7 = {  # 5x7 bitmap glyphs, one 5-bit row per entry
+    "A": "01110 10001 10001 11111 10001 10001 10001", "B": "11110 10001 10001 11110 10001 10001 11110",
+    "C": "01110 10001 10000 10000 10000 10001 01110", "D": "11110 10001 10001 10001 10001 10001 11110",
+    "E": "11111 10000 10000 11110 10000 10000 11111", "F": "11111 10000 10000 11110 10000 10000 10000",
+    "G": "01110 10001 10000 10111 10001 10001 01111", "H": "10001 10001 10001 11111 10001 10001 10001",
+    "I": "01110 00100 00100 00100 00100 00100 01110", "J": "00111 00010 00010 00010 00010 10010 01100",
+    "K": "10001 10010 10100 11000 10100 10010 10001", "L": "10000 10000 10000 10000 10000 10000 11111",
+    "M": "10001 11011 10101 10101 10001 10001 10001", "N": "10001 10001 11001 10101 10011 10001 10001",
+    "O": "01110 10001 10001 10001 10001 10001 01110", "P": "11110 10001 10001 11110 10000 10000 10000",
+    "Q": "01110 10001 10001 10001 10101 10010 01101", "R": "11110 10001 10001 11110 10100 10010 10001",
+    "S": "01111 10000 10000 01110 00001 00001 11110", "T": "11111 00100 00100 00100 00100 00100 00100",
+    "U": "10001 10001 10001 10001 10001 10001 01110", "V": "10001 10001 10001 10001 10001 01010 00100",
+    "W": "10001 10001 10001 10101 10101 10101 01010", "X": "10001 10001 01010 00100 01010 10001 10001",
+    "Y": "10001 10001 01010 00100 00100 00100 00100", "Z": "11111 00001 00010 00100 01000 10000 11111",
+    "0": "01110 10001 10011 10101 11001 10001 01110", "1": "00100 01100 00100 00100 00100 00100 01110",
+    "2": "01110 10001 00001 00010 00100 01000 11111", "3": "11111 00010 00100 00010 00001 10001 01110",
+    "4": "00010 00110 01010 10010 11111 00010 00010", "5": "11111 10000 11110 00001 00001 10001 01110",
+    "6": "00110 01000 10000 11110 10001 10001 01110", "7": "11111 00001 00010 00100 01000 01000 01000",
+    "8": "01110 10001 10001 01110 10001 10001 01110", "9": "01110 10001 10001 01111 00001 00010 01100",
+    ">": "01000 00100 00010 00001 00010 00100 01000", "/": "00001 00010 00010 00100 01000 01000 10000",
+    "-": "00000 00000 00000 11111 00000 00000 00000", ".": "00000 00000 00000 00000 00000 01100 01100",
+    "+": "00000 00100 00100 11111 00100 00100 00000", " ": "00000 00000 00000 00000 00000 00000 00000",
+}
+
+
+def pixel_width(text, px):
+    return max(0, len(text) * 6 * px - px)
+
+
+def pixel_text(x, y, text, px, color, extra=""):
+    """Draw text with the 5x7 bitmap font as one path; (x, y) is the top-left corner."""
+    d = []
+    for ci, ch in enumerate(text.upper()):
+        rows = FONT5X7.get(ch, FONT5X7[" "]).split()
+        for ry, row in enumerate(rows):
+            cx = 0
+            while cx < 5:
+                if row[cx] == "1":
+                    run = len(row[cx:]) - len(row[cx:].lstrip("1"))
+                    d.append(f"M{x + (ci * 6 + cx) * px:g} {y + ry * px:g}h{run * px:g}v{px:g}h{-run * px:g}z")
+                    cx += run
+                else:
+                    cx += 1
+    return f'<path d="{"".join(d)}" fill="{color}" {extra}/>'
+
+
+def stat(value, k, log=True):
+    v = math.log2(1 + value) if log else value
+    return max(1, min(20, 1 + round(k * v)))
+
+
+def level_of(xp):
+    """Each level needs 25 XP more than the last: 25, 50, 75, ..."""
+    lvl, need = 1, 25
+    while xp >= need:
+        xp, lvl, need = xp - need, lvl + 1, need + 25
+    return lvl, xp, need
+
+
+def pixel_avatar(img_bytes, x, y, cells=28, size=8, t0=.1):
+    try:
+        from io import BytesIO
+        from PIL import Image
+    except ImportError:
+        return ""
+    img = Image.open(BytesIO(img_bytes)).convert("RGB").resize((cells, cells), Image.LANCZOS)
+    img = img.quantize(colors=16).convert("RGB")  # retro palette
+    px, out = img.load(), []
+    for j in range(cells):
+        for i in range(cells):
+            r, g, b = px[i, j]
+            out.append(f'<rect class="fi" style="animation-delay:{t0 + rnd(f"{i},{j}") * 1.1:.2f}s" '
+                       f'x="{x + i * size}" y="{y + j * size}" width="{size}" height="{size}" fill="#{r:02x}{g:02x}{b:02x}"/>')
+    return f'<g shape-rendering="crispEdges">{"".join(out)}</g>'
+
+
+def rpg_frame(w, h, body, label):
+    return window(w, h, body, label, titlebar=False, bg="#161b22")
+
+
+def character_card(u, langs, avatar_raw, stats, cc):
+    w, h = 900, 400
+    top_lang = langs[0][0] if langs else "Code"
+    cls = CLASSES.get(top_lang, "Adventurer")
+    years = (NOW - datetime.fromisoformat(u["createdAt"].replace("Z", "+00:00"))).days / 365.25
+    attrs = [("STR", stat(cc["totalCommitContributions"], 1.5), plural(cc["totalCommitContributions"], "commit")),
+             ("DEX", stat(cc["totalPullRequestContributions"], 2), plural(cc["totalPullRequestContributions"], "pull request")),
+             ("INT", stat(cc["totalPullRequestReviewContributions"], 2), plural(cc["totalPullRequestReviewContributions"], "review")),
+             ("WIS", stat(years, 3, log=False), f"{plural(int(years), 'year')} on GitHub"),
+             ("CHA", stat(stats["followers"], 1.3), plural(stats["followers"], "follower")),
+             ("CON", stat(stats["best"], 2.5), f"{plural(stats['best'], 'day')} best streak")]
+    lvl, xp, need = level_of(stats["contrib"])
+
+    body = [f'<rect x="28" y="28" width="236" height="236" rx="4" fill="#0d1117" stroke="{N_GREEN}" stroke-width="2.5"/>']
+    if avatar_raw:
+        body.append(pixel_avatar(avatar_raw, 34, 34))
+    name = (u["name"] or u["login"]).upper()
+    body.append(f'<g class="fu" style="animation-delay:.9s">' + pixel_text(30, 284, name, 3, N_TEXT)
+                + mono_text(30, 326, f"LEVEL {lvl} {top_lang.upper()} {cls.upper()}", 11, N_GREEN,
+                            'letter-spacing="1"', fit=False)
+                + mono_text(30, 346, f"class from top language · {top_lang}", 10, N_MUTED, fit=False) + '</g>')
+
+    ax, segs, sw, gap = 310, 20, 15, 4
+    bx = ax + 108
+    body.append(pixel_text(ax, 30, "ATTRIBUTES", 2, N_TEXT, 'fill-opacity=".85"'))
+    for i, (key, val, caption) in enumerate(attrs):
+        y = 62 + i * 44
+        row = [f'<g class="fu" style="animation-delay:{.2 + i * .1:.2f}s">',
+               pixel_text(ax, y, key, 3, N_TEXT),
+               f'<text x="{ax + 70}" y="{y + 18}" font-family="{SANS}" font-size="18" font-weight="700" fill="{N_TEXT}">{val}</text>']
+        for j in range(segs):
+            row.append(f'<rect x="{bx + j * (sw + gap)}" y="{y + 2}" width="{sw}" height="{sw}" rx="2" fill="{N_LINE}"/>')
+        row.append(mono_text(bx, y + 31, caption, 9.5, N_MUTED, fit=False) + '</g>')
+        for j in range(val):
+            row.append(f'<rect class="fi" style="animation-delay:{.5 + i * .12 + j * .035:.2f}s" x="{bx + j * (sw + gap)}" '
+                       f'y="{y + 2}" width="{sw}" height="{sw}" rx="2" fill="{N_GREEN}"/>')
+        body.append("".join(row))
+
+    xy, bw = 334, w - 40 - ax
+    body.append(pixel_text(ax, xy, f"XP  LV {lvl} > {lvl + 1}", 2, N_TEXT, 'fill-opacity=".85"'))
+    body.append(mono_text(w - 40, xy + 12, f"{xp} / {need} xp this level", 10, N_MUTED, 'text-anchor="end"', fit=False))
+    body.append(f'<rect x="{ax}" y="{xy + 22}" width="{bw}" height="14" rx="2" fill="{N_LINE}"/>')
+    body.append(f'<rect x="{ax}" y="{xy + 22}" width="0" height="14" rx="2" fill="{GOLD}">'
+                f'<animate attributeName="width" values="0;{bw * xp / need:.1f}" dur="1.4s" begin="1.3s" fill="freeze" '
+                f'calcMode="spline" keySplines=".2 .8 .2 1" keyTimes="0;1"/></rect>')
+    label = f"{name}: level {lvl} {top_lang} {cls}. " + ", ".join(f"{k} {v}" for k, v, _ in attrs)
+    return rpg_frame(w, h, "\n".join(body), label)
+
+
+def pixel_heading(text, px=3, color=N_GREEN):
+    w, h = pixel_width(text, px) + 4, 7 * px + 4
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" role="img" '
+            f'aria-label="{esc(text)}"><title>{esc(text)}</title>{pixel_text(2, 2, text, px, color)}</svg>\n')
+
+
+def inventory_card(langs):
+    w, cols, tw, th, gap = 900, 3, 284, 52, 22
+    items = langs[:MAX_LANGS]
+    rows = math.ceil(len(items) / cols)
+    h = rows * th + (rows - 1) * 14 + 4
+    body = []
+    for i, (name, pct, color) in enumerate(items):
+        x, y = 2 + (i % cols) * (tw + gap), 2 + (i // cols) * (th + 14)
+        body.append(f'<g class="fu" style="animation-delay:{.1 + i * .1:.2f}s">'
+                    f'<rect x="{x}" y="{y}" width="{tw}" height="{th}" rx="6" fill="#161b22" stroke="{N_LINE}"/>'
+                    + lang_icon(x + 11, y + 11, name, color, 30)
+                    + f'<text x="{x + 52}" y="{y + 23}" font-family="{SANS}" font-size="13" font-weight="700" fill="{N_TEXT}">{esc(name)}</text>'
+                    + mono_text(x + 52, y + 40, f"{pct:.0f}% of my code", 10, N_MUTED, fit=False) + '</g>')
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" role="img" aria-label="Inventory">
+<title>Inventory: {esc(", ".join(f"{n} {p:.0f}%" for n, p, _ in items))}</title>
+<style>{BASE_CSS}</style>
+{"".join(body)}
+</svg>
+"""
+
+
+def adventure_card(cal, stats):
+    facts = [("DAYS QUESTING", plural(stats["streak"], "day")), ("LONGEST QUEST", plural(stats["best"], "day")),
+             ("XP THIS YEAR", stats["contrib"])]
+    body = pixel_text(40, 36, "ADVENTURE LOG", 2, N_GREEN) + streak_panel(cal, facts, 40, 82, .2, empty="#262c36")
+    return rpg_frame(900, 246, body, f"Adventure log: {stats['contrib']} XP this year")
+
+
+def quest_log(u, cc):
+    prs = u["pullRequests"]
+    text = (f"Open pull requests: {prs['totalCount']} in progress, "
+            f"{cc['totalPullRequestContributions']} opened in the last year.\n\n")
+    if not prs["nodes"]:
+        return text + "No open quests. Resting at the inn."
+    return text + "\n".join(f"- [{esc(p['title'])}]({p['url']}) · `{p['repository']['nameWithOwner']}`"
+                            for p in prs["nodes"])
 
 
 # ── main ────────────────────────────────────────────────────────────────────
@@ -699,7 +887,7 @@ def main():
     cal = u["contributionsCollection"]["contributionCalendar"]
     days = [d for wk in cal["weeks"] for d in wk["contributionDays"]]
 
-    avatar_uri, art = None, None
+    avatar_uri, art, raw = None, None, None
     try:
         raw, mime = fetch_bytes(u["avatarUrl"])
         avatar_uri = f"data:{mime};base64,{base64.b64encode(raw).decode()}"
@@ -739,11 +927,18 @@ def main():
               "neofetch/projects.svg": ls_card(recent),
               "neofetch/languages.svg": cat_languages_card(langs),
               "neofetch/gitlog.svg": gitlog_card(cal, stats)}
+    cc = u["contributionsCollection"]
+    (OUT / "rpg").mkdir(exist_ok=True)
+    files |= {"rpg/character.svg": character_card(u, langs, raw, stats, cc),
+              "rpg/quest-log.svg": pixel_heading("QUEST LOG"),
+              "rpg/inventory-title.svg": pixel_heading("INVENTORY"),
+              "rpg/inventory.svg": inventory_card(langs),
+              "rpg/adventure.svg": adventure_card(cal, stats)}
     for name, svg in files.items():
         (OUT / name).write_text(svg, encoding="utf-8")
         print(f"wrote assets/{name} ({len(svg) / 1024:.0f} KiB)")
 
-    write_readme(u, featured, recent)
+    write_readme(u, featured, recent, quest_log(u, cc))
 
 
 # ── README rotation ─────────────────────────────────────────────────────────
@@ -755,21 +950,27 @@ def links(repos):
     return " ·\n".join(f"[{r['name']}]({r['url']})" for r in repos)
 
 
-def write_readme(u, featured, recent):
+def write_readme(u, featured, recent, quests):
     """Rewrite README.md from a theme template.
 
-    THEME env var picks one explicitly; otherwise a random theme different from the
-    one currently published (with two themes this alternates).
+    THEME env var picks one explicitly; KEEP_THEME keeps the published one; otherwise a
+    random theme different from the one currently published.
     """
     themes = sorted(t.stem for t in TEMPLATES.glob("*.md"))
     current = re.search(r"<!-- theme: (\S+)", README.read_text()) if README.exists() else None
     current = current and current.group(1)
-    theme = os.environ.get("THEME") or random.choice([t for t in themes if t != current] or themes)
+    if os.environ.get("THEME"):
+        theme = os.environ["THEME"]
+    elif os.environ.get("KEEP_THEME") and current in themes:
+        theme = current
+    else:
+        theme = random.choice([t for t in themes if t != current] or themes)
     if theme not in themes:
         raise SystemExit(f"unknown THEME {theme!r}; available: {', '.join(themes)}")
     text = (TEMPLATES / f"{theme}.md").read_text(encoding="utf-8")
     for key, val in {"name": u["name"] or u["login"], "login": u["login"].lower(), "owner": u["login"],
-                     "featured_links": links(featured), "recent_links": links(recent)}.items():
+                     "featured_links": links(featured), "recent_links": links(recent),
+                     "quest_log": quests}.items():
         text = text.replace("{" + key + "}", val)
     README.write_text(f"<!-- theme: {theme} · generated by scripts/generate.py, edit scripts/readme/{theme}.md -->\n"
                       + text, encoding="utf-8")
