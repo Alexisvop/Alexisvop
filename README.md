@@ -7,9 +7,17 @@
 
 <img src="assets/rpg/quest-log.svg" alt="QUEST LOG"/>
 
-Open pull requests: 0 in progress, 21 opened in the last year.
+**1. [EcoSphere-3D](https://github.com/Alexisvop/EcoSphere-3D)** · `C++` · ★ 0 · updated 25d ago  
+Interactive 3D environmental education platform with C++17 and OpenGL 3.3: explorable zones on renewable energy, water and recycling.
 
-No open quests. Resting at the inn.
+**2. [miniBD](https://github.com/Alexisvop/miniBD)** · `C` · ★ 0 · updated 15d ago  
+Educational database engine built from scratch in C17: paged storage, persistent B+ tree indexing, query execution and fault injection.
+
+**3. [OS-Security-Resource-Stress](https://github.com/Alexisvop/OS-Security-Resource-Stress)** · `Shell` · ★ 0 · updated 1mo ago  
+Academic Linux lab in Bash: simulate resource exhaustion, detect anomalies, contain processes and benchmark performance (VM only).
+
+**4. [Radar-RAG](https://github.com/Alexisvop/Radar-RAG)** · `JavaScript` · ★ 0 · updated 5d ago  
+Telegram RAG bot that answers AI research questions with cited papers (n8n, Gemini, Qdrant, Google Sheets) — UNAM AI course final project
 
 <br/>
 

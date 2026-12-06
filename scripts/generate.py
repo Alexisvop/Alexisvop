@@ -47,9 +47,6 @@ query($login: String!) {
     repositories(first: 100, ownerAffiliations: OWNER, privacy: PUBLIC, isFork: false) {
       totalCount nodes { ...R }
     }
-    pullRequests(states: OPEN, first: 5, orderBy: {field: CREATED_AT, direction: DESC}) {
-      totalCount nodes { title url repository { nameWithOwner } }
-    }
     contributionsCollection {
       totalCommitContributions totalPullRequestContributions totalPullRequestReviewContributions
       contributionCalendar {
@@ -867,14 +864,14 @@ def adventure_card(cal, stats):
     return rpg_frame(900, 246, body, f"Adventure log: {stats['contrib']} XP this year")
 
 
-def quest_log(u, cc):
-    prs = u["pullRequests"]
-    text = (f"Open pull requests: {prs['totalCount']} in progress, "
-            f"{cc['totalPullRequestContributions']} opened in the last year.\n\n")
-    if not prs["nodes"]:
-        return text + "No open quests. Resting at the inn."
-    return text + "\n".join(f"- [{esc(p['title'])}]({p['url']}) · `{p['repository']['nameWithOwner']}`"
-                            for p in prs["nodes"])
+def quest_log(repos):
+    """Main quests: the featured (pinned) repos as clickable Markdown."""
+    out = []
+    for i, r in enumerate(repos, 1):
+        lang = f" · `{r['primaryLanguage']['name']}`" if r["primaryLanguage"] else ""
+        out.append(f"**{i}. [{r['name']}]({r['url']})**{lang} · ★ {r['stargazerCount']} · "
+                   f"updated {ago(r['pushedAt'])}  \n{esc(r['description'] or '')}")
+    return "\n\n".join(out) or "No open quests. Resting at the inn."
 
 
 # ── main ────────────────────────────────────────────────────────────────────
@@ -938,7 +935,7 @@ def main():
         (OUT / name).write_text(svg, encoding="utf-8")
         print(f"wrote assets/{name} ({len(svg) / 1024:.0f} KiB)")
 
-    write_readme(u, featured, recent, quest_log(u, cc))
+    write_readme(u, featured, recent, quest_log(featured))
 
 
 # ── README rotation ─────────────────────────────────────────────────────────
