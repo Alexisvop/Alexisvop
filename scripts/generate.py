@@ -724,6 +724,7 @@ FONT5X7 = {  # 5x7 bitmap glyphs, one 5-bit row per entry
     ">": "01000 00100 00010 00001 00010 00100 01000", "/": "00001 00010 00010 00100 01000 01000 10000",
     "-": "00000 00000 00000 11111 00000 00000 00000", ".": "00000 00000 00000 00000 00000 01100 01100",
     "+": "00000 00100 00100 11111 00100 00100 00000", " ": "00000 00000 00000 00000 00000 00000 00000",
+    "%": "11001 11010 00010 00100 01000 01011 10011",
 }
 
 
@@ -734,6 +735,7 @@ def pixel_width(text, px):
 def pixel_text(x, y, text, px, color, extra=""):
     """Draw text with the 5x7 bitmap font as one path; (x, y) is the top-left corner."""
     d = []
+    text = text.replace("…", "..")  # the bitmap font has no ellipsis glyph
     for ci, ch in enumerate(text.upper()):
         rows = FONT5X7.get(ch, FONT5X7[" "]).split()
         for ry, row in enumerate(rows):
@@ -761,7 +763,8 @@ def level_of(xp):
     return lvl, xp, need
 
 
-def pixel_avatar(img_bytes, x, y, cells=28, size=8, t0=.1):
+def pixel_avatar(img_bytes, x, y, cells=28, size=8, t0=.1, tint=None):
+    """Pixelated avatar; `tint` (list of colours, dark→light) maps brightness to a monochrome palette."""
     try:
         from io import BytesIO
         from PIL import Image
@@ -773,6 +776,9 @@ def pixel_avatar(img_bytes, x, y, cells=28, size=8, t0=.1):
     for j in range(cells):
         for i in range(cells):
             r, g, b = px[i, j]
+            if tint:
+                r, g, b = (int(tint[min(len(tint) - 1, int((r * .3 + g * .59 + b * .11) / 256 * len(tint)))][k:k + 2], 16)
+                           for k in (1, 3, 5))
             out.append(f'<rect class="fi" style="animation-delay:{t0 + rnd(f"{i},{j}") * 1.1:.2f}s" '
                        f'x="{x + i * size}" y="{y + j * size}" width="{size}" height="{size}" fill="#{r:02x}{g:02x}{b:02x}"/>')
     return f'<g shape-rendering="crispEdges">{"".join(out)}</g>'
@@ -1110,6 +1116,204 @@ def orbit_card(cal, stats):
     return space_svg(900, 246, body, f"Orbit log: {stats['contrib']} contributions this year", "orbit")
 
 
+# ── retro TV theme (assets/tv/) ─────────────────────────────────────────────
+TV_HI, TV_MID, TV_LO = "#8ff0a4", "#5fd17a", "#3f8a55"
+TV_TINT = ["#06120a", "#0f2a17", "#1d4a2a", "#2f7a45", "#4fbf6b", "#8ff0a4"]
+TV_PALETTE = {"NONE": "#12271a", "FIRST_QUARTILE": "#1f4a2c", "SECOND_QUARTILE": "#2f7a45",
+              "THIRD_QUARTILE": "#4fbf6b", "FOURTH_QUARTILE": "#8ff0a4"}
+TV_CSS = """
+@keyframes roll{from{transform:translateY(-60px)}to{transform:translateY(560px)}}
+.roll{animation:roll 7s linear infinite}
+"""
+TV_DEFS = f"""
+<linearGradient id="wood" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8d5c35"/><stop offset="1" stop-color="#6a3f22"/></linearGradient>
+<radialGradient id="phosphor" cx=".5" cy=".45" r=".75"><stop offset="0" stop-color="#0f2216"/><stop offset="1" stop-color="#040906"/></radialGradient>
+<radialGradient id="vignette" cx=".5" cy=".5" r=".72"><stop offset=".6" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".6"/></radialGradient>
+<linearGradient id="rollbar" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{TV_HI}" stop-opacity="0"/><stop offset=".5" stop-color="{TV_HI}" stop-opacity=".07"/><stop offset="1" stop-color="{TV_HI}" stop-opacity="0"/></linearGradient>
+<pattern id="scan" width="3" height="3" patternUnits="userSpaceOnUse"><rect width="3" height="1" fill="#000" fill-opacity=".35"/></pattern>
+<filter id="glow" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="1.3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+"""
+
+
+def tv_svg(w, h, body, label, css="", defs=""):
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" role="img" aria-label="{esc(label)}">
+<title>{esc(label)}</title>
+<style>{BASE_CSS}{TV_CSS}{css}</style>
+<defs>{TV_DEFS}{defs}</defs>
+{body}
+</svg>
+"""
+
+
+def crt(x, y, w, h, rx, content, uid):
+    """A phosphor screen: content clipped to it, with glow, scanlines, rolling bar and vignette."""
+    return (f'<clipPath id="{uid}"><rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{rx}"/></clipPath>'
+            f'<g clip-path="url(#{uid})"><rect x="{x}" y="{y}" width="{w}" height="{h}" fill="url(#phosphor)"/>'
+            f'<g filter="url(#glow)">{content}</g>'
+            f'<rect class="roll" x="{x}" y="{y}" width="{w}" height="50" fill="url(#rollbar)"/>'
+            f'<rect x="{x}" y="{y}" width="{w}" height="{h}" fill="url(#scan)"/>'
+            f'<rect x="{x}" y="{y}" width="{w}" height="{h}" fill="url(#vignette)"/></g>')
+
+
+def wood_panel(w, h, content, uid, pad=14):
+    """Wooden cabinet frame around a CRT-style panel (used by the cards under the TV)."""
+    return (f'<rect x="1" y="1" width="{w - 2}" height="{h - 2}" rx="20" fill="url(#wood)" stroke="#3f2412" stroke-width="2"/>'
+            f'<rect x="7" y="7" width="{w - 14}" height="{h - 14}" rx="15" fill="none" stroke="#b27f52" stroke-opacity=".45"/>'
+            + crt(pad, pad, w - 2 * pad, h - 2 * pad, 10, content, uid)
+            + f'<rect x="{pad}" y="{pad}" width="{w - 2 * pad}" height="{h - 2 * pad}" rx="10" fill="none" stroke="#000" stroke-opacity=".6" stroke-width="2"/>')
+
+
+def tv_card(u, langs, featured, cal, stats, cc):
+    w, h = 900, 470
+    sx, sy, sw, sh = 104, 78, 500, 316          # screen
+    n, slot = 4, 5                               # channels, seconds per channel
+    period = n * slot
+
+    def ch_head(title, num):
+        return pixel_text(sx + 34, sy + 32, title, 3, TV_LO) + pixel_text(sx + sw - 34 - pixel_width(f"CH {num:02d}", 3), sy + 32, f"CH {num:02d}", 3, TV_LO)
+
+    # CH 01 — stats
+    c1 = [ch_head("STATS", 1)]
+    for i, (k, v) in enumerate([("CONTRIB", stats["contrib"]), ("COMMITS", cc["totalCommitContributions"]),
+                                ("PULL REQ", cc["totalPullRequestContributions"]), ("FOLLOWERS", stats["followers"])]):
+        y = sy + 82 + i * 54
+        c1.append(pixel_text(sx + 34, y + 6, k, 3, TV_LO) + pixel_text(sx + 244, y, str(v), 5, TV_HI))
+    # CH 02 — languages
+    c2 = [ch_head("LANGUAGES", 2)]
+    peak = langs[0][1] if langs else 1
+    for i, (name, pct, _) in enumerate(langs[:5]):
+        y = sy + 80 + i * 44
+        c2.append(lang_icon(sx + 34, y, name, TV_MID, 21)
+                  + pixel_text(sx + 66, y, trunc(name.upper(), 10), 3, TV_HI)
+                  + f'<rect x="{sx + 260}" y="{y + 2}" width="{150 * pct / peak:.1f}" height="17" fill="{TV_MID}" fill-opacity=".85"/>'
+                  + f'<rect x="{sx + 260}" y="{y + 2}" width="{150 * pct / peak:.1f}" height="17" fill="url(#scan)"/>'
+                  + pixel_text(sx + 268 + 150 * pct / peak, y, f"{pct:.0f}%", 3, TV_HI))
+    # CH 03 — pinned repos
+    c3 = [ch_head("PINNED", 3)]
+    for i, r in enumerate(featured[:4]):
+        y = sy + 82 + i * 54
+        lang = (r["primaryLanguage"] or {"name": "?"})["name"]
+        c3.append(pixel_text(sx + 34, y, "> " + trunc(r["name"].upper(), 19), 3, TV_HI)
+                  + mono_text(sx + 64, y + 36, f"{lang} · ★ {r['stargazerCount']} · {ago(r['pushedAt'])}", 12, TV_MID, fit=False))
+    # CH 04 — activity
+    c4 = [ch_head("ACTIVITY", 4)]
+    weeks = cal["weeks"][-26:]
+    gx = sx + (sw - 26 * 15.5) / 2
+    for wi, week in enumerate(weeks):
+        for day in week["contributionDays"]:
+            wd = datetime.fromisoformat(day["date"]).isoweekday() % 7
+            c4.append(f'<rect x="{gx + wi * 15.5:.1f}" y="{sy + 82 + wd * 21}" width="13" height="18" fill="{TV_PALETTE[day["contributionLevel"]]}"/>')
+    total26 = sum(d["contributionCount"] for wk in weeks for d in wk["contributionDays"])
+    c4.append(mono_text(sx + 36, sy + sh - 34, f"last 26 weeks · {total26} contributions", 13, TV_MID, fit=False))
+
+    chans = []
+    for i, c in enumerate((c1, c2, c3, c4)):
+        delay = -((period - i * slot) % period)
+        chans.append(f'<g class="chan" style="animation-delay:{delay}s">{"".join(c)}</g>')
+    noise = (f'<g clip-path="url(#screen)"><g class="static"><g class="jitter">'
+             f'<rect x="{sx - 40}" y="{sy - 40}" width="{sw + 80}" height="{sh + 80}" filter="url(#noise)"/></g></g></g>')
+    live = (f'<circle class="blink" cx="{sx + sw - 74}" cy="{sy + sh - 30}" r="4.5" fill="#e5534b"/>'
+            + mono_text(sx + sw - 64, sy + sh - 26, "LIVE", 11, TV_LO, 'font-weight="700"', fit=False))
+    screen = crt(sx, sy, sw, sh, 34, "".join(chans) + live, "screen") + noise
+
+    knob = lambda cx, cy, cls: (f'<circle cx="{cx}" cy="{cy}" r="27" fill="#1d1d1d" stroke="#0b0b0b" stroke-width="2"/>'
+                                f'<circle cx="{cx}" cy="{cy}" r="21" fill="#3a3a3a"/>'
+                                f'<g class="{cls}"><rect x="{cx - 2.5}" y="{cy - 19}" width="5" height="15" rx="1.5" fill="#f0e6d8"/></g>')
+    body = [f'<rect x="44" y="20" width="812" height="430" rx="38" fill="url(#wood)" stroke="#3f2412" stroke-width="2.5"/>',
+            f'<rect x="54" y="30" width="792" height="410" rx="31" fill="none" stroke="#b27f52" stroke-opacity=".45" stroke-width="1.5"/>',
+            f'<rect x="{sx - 22}" y="{sy - 20}" width="{sw + 44}" height="{sh + 40}" rx="46" fill="#161616" stroke="#000" stroke-width="2"/>',
+            screen,
+            knob(735, 128, "chknob"), mono_text(735, 172, "CH", 9, "#f0e6d8", 'text-anchor="middle"', fit=False),
+            knob(735, 218, ""), mono_text(735, 262, "VOL", 9, "#f0e6d8", 'text-anchor="middle"', fit=False),
+            *[f'<rect x="690" y="{306 + k * 11}" width="90" height="4" rx="2" fill="#4a2c16" fill-opacity=".8"/>' for k in range(7)],
+            mono_text(780, 412, f"@{u['login'].upper()}", 10, "#f0e6d8", 'text-anchor="end" letter-spacing="1"', fit=False)]
+    q = 100 / n
+    css = (f"@keyframes chan{{0%,{q - .01:.2f}%{{opacity:1}}{q:.2f}%,100%{{opacity:0}}}}"
+           f".chan{{animation:chan {period}s step-end infinite}}"
+           f"@keyframes knob{{0%{{transform:rotate(0)}}{q:.0f}%{{transform:rotate(90deg)}}{2 * q:.0f}%{{transform:rotate(180deg)}}"
+           f"{3 * q:.0f}%{{transform:rotate(270deg)}}100%{{transform:rotate(360deg)}}}}"
+           f".chknob{{transform-origin:735px 128px;animation:knob {period}s step-end infinite}}"
+           f"@keyframes static{{0%,3%{{opacity:.85}}4%,95%{{opacity:0}}96%,100%{{opacity:.85}}}}"
+           f".static{{opacity:0;animation:static {slot}s linear infinite}}"
+           f"@keyframes jitter{{0%{{transform:translate(0,0)}}25%{{transform:translate(-23px,11px)}}"
+           f"50%{{transform:translate(17px,-29px)}}75%{{transform:translate(-9px,-15px)}}100%{{transform:translate(0,0)}}}}"
+           f".jitter{{animation:jitter .24s steps(1) infinite}}")
+    defs = ('<filter id="noise" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" '
+            'baseFrequency=".9" numOctaves="1" seed="3"/><feColorMatrix type="saturate" values="0"/></filter>')
+    return tv_svg(w, h, "\n".join(body), f"Retro TV cycling through stats, languages, pinned repos and activity of @{u['login']}",
+                  css=css, defs=defs)
+
+
+def now_showing_card(u, stats, recent, avatar_raw):
+    w, h = 900, 200
+    bio = (ROLE or u["bio"] or "").strip().rstrip(".")
+    if recent:
+        bio = f"{bio}. Working on {recent[0]['name']} right now." if bio else f"Working on {recent[0]['name']} right now."
+    meta = " · ".join(x for x in [u["location"], plural(stats["followers"], "follower"),
+                                  f"{stats['repos']} repositories", f"★ {stats['stars']} stars"] if x)
+    c = [pixel_text(42, 38, "NOW SHOWING", 2, TV_HI),
+         f'<text class="fu" x="42" y="88" font-family="{SANS}" font-size="26" font-weight="700" fill="{TV_HI}">{esc(u["name"] or u["login"])}</text>']
+    for i, line in enumerate(wrap(bio, 60, 2)):
+        c.append(f'<text class="fu" style="animation-delay:{.1 + i * .1:.2f}s" x="42" y="{118 + i * 20}" '
+                 f'font-family="{SANS}" font-size="14.5" fill="{TV_MID}">{esc(line)}</text>')
+    c.append(f'<g class="fu" style="animation-delay:.3s">{mono_text(42, 168, meta, 10.5, TV_LO, fit=False)}</g>')
+    c.append(f'<rect x="{w - 140}" y="38" width="100" height="100" fill="#06120a" stroke="{TV_HI}" stroke-width="2.5"/>')
+    if avatar_raw:
+        c.append(pixel_avatar(avatar_raw, w - 136, 42, cells=23, size=4, tint=TV_TINT))
+    return tv_svg(w, h, wood_panel(w, h, "".join(c), "now"), f"Now showing: {u['name']}. {bio}")
+
+
+def tv_header(title, w):
+    return (pixel_text(30, 30, title, 2.5, TV_HI)
+            + f'<rect x="14" y="62" width="{w - 28}" height="4" fill="#1d3a26"/>')
+
+
+def guide_card(repos):
+    w, step = 900, 37
+    h = 82 + len(repos) * step + 18
+    c = [tv_header("TV GUIDE", w)]
+    for i, r in enumerate(repos):
+        y, d = 98 + i * step, .15 + i * .08
+        lang = r["primaryLanguage"] or {"name": "?"}
+        c.append(f'<g class="fu" style="animation-delay:{d:.2f}s">'
+                 + mono_text(32, y + 4, f"CH {i + 1:02d}", 10.5, TV_LO, fit=False)
+                 + lang_icon(84, y - 8, lang["name"], TV_MID, 16)
+                 + mono_text(108, y + 4.5, trunc(r["name"], 22), 12.5, TV_HI, 'font-weight="700"', fit=False)
+                 + f'<text x="310" y="{y + 4}" font-family="{SANS}" font-size="11" fill="{TV_MID}">{esc(trunc(r["description"], 66))}</text>'
+                 + mono_text(w - 32, y + 4, f"★ {r['stargazerCount']}", 11, TV_HI, 'text-anchor="end" font-weight="700"', fit=False)
+                 + (f'<line x1="26" y1="{y + 19}" x2="{w - 26}" y2="{y + 19}" stroke="#1d3a26"/>' if i < len(repos) - 1 else "")
+                 + '</g>')
+    return tv_svg(w, h, wood_panel(w, h, "".join(c), "guide"), "TV guide: " + ", ".join(r["name"] for r in repos))
+
+
+def channels_card(langs):
+    w, rows, step, segs = 900, langs[:MAX_LANGS], 29, 16
+    h = 82 + len(rows) * step + 26
+    peak = rows[0][1] if rows else 1
+    c = [tv_header("CHANNELS", w)]
+    for i, (name, pct, _) in enumerate(rows):
+        y = 98 + i * step
+        filled = max(1, round(segs * pct / peak))
+        c.append(f'<g class="fu" style="animation-delay:{.1 + i * .08:.2f}s">'
+                 + lang_icon(32, y - 9, name, TV_MID, 16)
+                 + mono_text(58, y + 3.5, name, 12, TV_HI, 'font-weight="700"', fit=False)
+                 + "".join(f'<rect x="{220 + j * 19}" y="{y - 8}" width="15" height="15" fill="#15301e"/>' for j in range(segs))
+                 + mono_text(w - 32, y + 3.5, f"{pct:.0f}%", 11, TV_MID, 'text-anchor="end" font-weight="700"', fit=False)
+                 + '</g>')
+        c.extend(f'<rect class="fi" style="animation-delay:{.3 + i * .1 + j * .03:.2f}s" x="{220 + j * 19}" y="{y - 8}" '
+                 f'width="15" height="15" fill="{TV_HI}"/>' for j in range(filled))
+    return tv_svg(w, h, wood_panel(w, h, "".join(c), "chan"), "Channels: " + ", ".join(f"{n} {p:.0f}%" for n, p, _ in rows))
+
+
+def ratings_card(cal, stats):
+    w, h = 900, 252
+    facts = [("ON AIR", plural(stats["streak"], "day")), ("LONGEST RUN", plural(stats["best"], "day")),
+             ("BROADCASTS THIS YEAR", stats["contrib"])]
+    c = tv_header("RATINGS  26 WEEKS", w) + streak_panel(cal, facts, 34, 88, .2, palette=TV_PALETTE,
+                                                          label_color=TV_LO).replace(f'fill="{N_TEXT}"', f'fill="{TV_HI}"')
+    return tv_svg(w, h, wood_panel(w, h, c, "rate"), f"Ratings: {stats['contrib']} broadcasts this year")
+
+
 # ── main ────────────────────────────────────────────────────────────────────
 def main():
     u = fetch_user()
@@ -1167,6 +1371,12 @@ def main():
               "rpg/inventory-title.svg": pixel_heading("INVENTORY"),
               "rpg/inventory.svg": inventory_card(langs),
               "rpg/adventure.svg": adventure_card(cal, stats)}
+    (OUT / "tv").mkdir(exist_ok=True)
+    files |= {"tv/tv.svg": tv_card(u, langs, featured, cal, stats, cc),
+              "tv/now.svg": now_showing_card(u, stats, recent, raw),
+              "tv/guide.svg": guide_card(recent),
+              "tv/channels.svg": channels_card(langs),
+              "tv/ratings.svg": ratings_card(cal, stats)}
     (OUT / "space").mkdir(exist_ok=True)
     files |= {"space/solar.svg": solar_card(u, langs, repos, recent, avatar_uri),
               "space/sun.svg": sun_card(u, stats, recent, avatar_uri),
