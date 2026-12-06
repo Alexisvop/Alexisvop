@@ -2,14 +2,25 @@ name: Update profile cards
 
 on:
   schedule:
-    - cron: "17 6 * * *"   # daily
+    - cron: "17 */6 * * *"   # every 6 hours: refresh data and rotate the README theme
   workflow_dispatch:
+    inputs:
+      theme:
+        description: "Theme to publish (empty = random, different from the current one)"
+        required: false
+        default: ""
+        type: choice
+        options: ["", "green", "neofetch"]
   push:
     branches: [main]
     paths: ["scripts/**", ".github/workflows/update-cards.yml"]
 
 permissions:
   contents: write
+
+concurrency:
+  group: update-cards
+  cancel-in-progress: false
 
 jobs:
   update:
@@ -20,14 +31,15 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install pillow
-      - name: Generate cards
+      - name: Generate cards and README
         run: python scripts/generate.py
         env:
           # Optional PROFILE_TOKEN (PAT) also counts private contributions.
           GH_TOKEN: ${{ secrets.PROFILE_TOKEN || secrets.GITHUB_TOKEN }}
+          THEME: ${{ inputs.theme }}
       - name: Commit changes
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add assets
+          git add assets README.md
           git diff --cached --quiet || (git commit -m "Update profile cards" && git push)
