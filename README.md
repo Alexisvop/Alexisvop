@@ -1,18 +1,20 @@
 <div align="center">
 
-<img src="assets/header.svg" width="100%" alt="Alexis PO — @alexisvop"/>
+<img src="assets/neofetch/neofetch.svg" width="100%" alt="neofetch — Alexis PO (@alexisvop)"/>
 
-<img src="assets/terminal.svg" width="100%" alt="System info"/>
+<img src="assets/neofetch/projects.svg" width="100%" alt="ls ~/projects"/>
 
-<img src="assets/projects.svg" width="100%" alt="Featured projects"/>
-
-[EcoSphere-3D](https://github.com/Alexisvop/EcoSphere-3D) ·
+[DBResilience](https://github.com/Alexisvop/DBResilience) ·
+[Radar-RAG](https://github.com/Alexisvop/Radar-RAG) ·
+[Oracle-Performance-Analyzer](https://github.com/Alexisvop/Oracle-Performance-Analyzer) ·
 [miniBD](https://github.com/Alexisvop/miniBD) ·
-[OS-Security-Resource-Stress](https://github.com/Alexisvop/OS-Security-Resource-Stress) ·
-[Radar-RAG](https://github.com/Alexisvop/Radar-RAG)
+[EcoSphere-3D](https://github.com/Alexisvop/EcoSphere-3D) ·
+[OS-Security-Resource-Stress](https://github.com/Alexisvop/OS-Security-Resource-Stress)
 
-<img src="assets/languages.svg" width="100%" alt="Language stack"/>
+<img src="assets/neofetch/languages.svg" width="100%" alt="cat languages.txt"/>
 
-<img src="assets/contributions.svg" width="100%" alt="Contribution activity"/>
+<img src="assets/neofetch/gitlog.svg" width="100%" alt="git log --since=26.weeks"/>
+
+<code>~/links</code> &nbsp; [GitHub](https://github.com/Alexisvop)
 
 </div>

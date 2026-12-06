@@ -22,6 +22,8 @@ ROLE = None                      # None → uses your GitHub bio
 STATUS = "Building | Learning | Shipping"
 FEATURED = []                    # repo names; empty → your pinned repos
 MAX_LANGS = 5                    # rows in the Language Stack card
+JOB_TITLE = "Systems & database engineer"   # "Role" line of the neofetch card
+LS_COUNT = 6                     # repos in `ls ~/projects` (most recently pushed)
 # ────────────────────────────────────────────────────────────────────────────
 
 OUT = Path(__file__).resolve().parent.parent / "assets"
@@ -36,8 +38,9 @@ CW = 0.6  # monospace glyph width / font size
 QUERY = """
 query($login: String!) {
   user(login: $login) {
-    name login bio location avatarUrl(size: 200)
+    name login bio location createdAt avatarUrl(size: 200)
     followers { totalCount }
+    following { totalCount }
     pinnedItems(first: 6, types: REPOSITORY) { nodes { ... on Repository { ...R } } }
     repositories(first: 100, ownerAffiliations: OWNER, privacy: PUBLIC, isFork: false) {
       totalCount nodes { ...R }
@@ -461,6 +464,229 @@ def contributions_card(cal):
     return card(w, h, "\n".join(body), f"{cal['totalContributions']} contributions in the last year", css=css)
 
 
+# ── neofetch theme (assets/neofetch/) ───────────────────────────────────────
+N_BG, N_BAR, N_LINE = "#0d1117", "#161b22", "#30363d"
+N_BLUE, N_GREEN, N_TEXT, N_MUTED = "#58a6ff", "#3fb950", "#e6edf3", "#8b949e"
+LANG_ABBR = {"Python": "Py", "JavaScript": "JS", "TypeScript": "TS", "Shell": "$_", "HTML": "</>",
+             "CSS": "#", "C++": "C++", "C": "C", "TeX": "TeX", "Java": "J", "Go": "Go", "Rust": "Rs"}
+
+
+def streaks(days):
+    counts = [d["contributionCount"] for d in days]
+    best = run = 0
+    for c in counts:
+        run = run + 1 if c else 0
+        best = max(best, run)
+    cur, i = 0, len(counts) - 1
+    if i >= 0 and counts[i] == 0:  # today without activity yet doesn't break the streak
+        i -= 1
+    while i >= 0 and counts[i]:
+        cur, i = cur + 1, i - 1
+    return cur, best
+
+
+def uptime(created):
+    c = datetime.fromisoformat(created.replace("Z", "+00:00"))
+    months = (NOW.year - c.year) * 12 + NOW.month - c.month - (NOW.day < c.day)
+    y, m = divmod(months, 12)
+    parts = [f"{y} year{'s' * (y != 1)}"] * bool(y) + [f"{m} month{'s' * (m != 1)}"] * bool(m)
+    return ", ".join(parts or ["new"]) + " on GitHub"
+
+
+def plural(n, word):
+    return f"{n} {word}{'s' * (n != 1)}"
+
+
+def lang_icon(x, y, name, color, s=16):
+    color = color or "#8b949e"
+    c = color.lstrip("#")
+    lum = (0.2126 * int(c[:2], 16) + 0.7152 * int(c[2:4], 16) + 0.0722 * int(c[4:], 16)) / 255
+    label = LANG_ABBR.get(name, name[:2])
+    fs = 7 if len(label) > 2 else 8
+    return (f'<rect x="{x}" y="{y}" width="{s}" height="{s}" rx="3.5" fill="{color}"/>'
+            f'<text x="{x + s / 2}" y="{y + s / 2 + fs * .36:.1f}" text-anchor="middle" font-family="{MONO}" '
+            f'font-size="{fs}" font-weight="800" fill="{"#0d1117" if lum > .55 else "#ffffff"}">{esc(label)}</text>')
+
+
+def window(w, h, body, label, css="", titlebar=True, border=N_LINE):
+    bar = (f'<path d="M1 13 a12 12 0 0 1 12 -12 H{w - 13} a12 12 0 0 1 12 12 V30 H1 Z" fill="{N_BAR}"/>'
+           f'<circle cx="20" cy="15.5" r="5" fill="#ff5f56"/><circle cx="37" cy="15.5" r="5" fill="#ffbd2e"/>'
+           f'<circle cx="54" cy="15.5" r="5" fill="#27c93f"/>') if titlebar else ""
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" role="img" aria-label="{esc(label)}">
+<title>{esc(label)}</title>
+<style>{BASE_CSS}{css}</style>
+<rect x="1" y="1" width="{w - 2}" height="{h - 2}" rx="12" fill="{N_BG}"/>
+{bar}
+{body}
+<rect x="1" y="1" width="{w - 2}" height="{h - 2}" rx="12" fill="none" stroke="{border}"/>
+</svg>
+"""
+
+
+def typed_command(x, y, prompt, cmd, size=13, begin=.3, uid="c"):
+    """Prompt + command typed char by char, then a blinking block cursor. Returns (svg, end_time)."""
+    cw = size * CW
+    out, cx = [], x
+    for text, color, bold in prompt:
+        out.append(mono_text(f"{cx:.1f}", y, text, size, color, 'font-weight="700"' if bold else ""))
+        cx += len(text) * cw
+    n = len(cmd)
+    dur = max(.4, n * .07)
+    steps = ";".join(f"{i * cw:.1f}" for i in range(n + 1))
+    xs = ";".join(f"{cx + i * cw + 2:.1f}" for i in range(n + 1))
+    out.append(f'<clipPath id="{uid}"><rect x="{cx:.1f}" y="{y - size}" width="0" height="{size * 1.5}">'
+               f'<animate attributeName="width" values="{steps}" calcMode="discrete" dur="{dur:.2f}s" '
+               f'begin="{begin}s" fill="freeze"/></rect></clipPath>')
+    out.append(f'<g clip-path="url(#{uid})">{mono_text(f"{cx:.1f}", y, cmd, size, N_TEXT, 'font-weight="700"')}</g>')
+    out.append(f'<rect class="blink" x="{cx + 2:.1f}" y="{y - size + 1.5}" width="{cw:.1f}" height="{size + 2}" fill="{N_GREEN}">'
+               f'<animate attributeName="x" values="{xs}" calcMode="discrete" dur="{dur:.2f}s" begin="{begin}s" fill="freeze"/></rect>')
+    return "".join(out), begin + dur
+
+
+def neofetch_card(u, langs, art, stats):
+    w, size, lh = 900, 12, 16.5
+    cw = size * CW
+    login = u["login"].lower()
+    host = [(login, N_BLUE, True), ("@github", N_BLUE, True), (":~$ ", N_MUTED, False)]
+    cmd_svg, t0 = typed_command(28, 40, host, "neofetch", size=13, uid="cmd")
+    body = [cmd_svg]
+
+    # info column as fixed-width lines of (text, colour, bold) segments
+    W, ix = 68, 340
+
+    def kv(key, val, width=W):
+        val = str(val)
+        dots = max(3, width - len(key) - len(val) - 5)
+        return [(". ", N_MUTED, False), (key + ": ", N_BLUE, False), ("." * dots, "#6e7681", False),
+                (" " + val, N_TEXT, False)]
+
+    def section(title):
+        return [("- ", N_MUTED, False), (title + " ", N_BLUE, True), ("─" * (W - len(title) - 3), N_LINE, False)]
+
+    def pair(a, b):
+        half = (W - 3) // 2
+        return kv(*a, width=half) + [(" | ", N_MUTED, False)] + kv(*b, width=W - half - 3)[1:]
+
+    lines = [[(login, N_BLUE, True), ("@github ", N_BLUE, True), ("─" * (W - len(login) - 8), N_LINE, False)],
+             kv("Name", u["name"] or u["login"]),
+             kv("Role", trunc(JOB_TITLE, 40)),
+             kv("Location", u["location"] or "—"),
+             kv("Uptime", uptime(u["createdAt"])),
+             kv("Languages", trunc(", ".join(n for n, _, _ in langs[:4]), 44)),
+             [], section("About")]
+    lines += [[("  " + l, N_TEXT, False)] for l in wrap(ROLE or u["bio"] or "", W - 2, 2)]
+    lines += [[], section("Contact"), kv("GitHub", f"github.com/{login}"),
+              [], section("GitHub Stats"),
+              pair(("Repos", stats["repos"]), ("Stars", stats["stars"])),
+              pair(("Followers", stats["followers"]), ("Following", stats["following"])),
+              pair(("Contributions", stats["contrib"]), ("Active days", stats["active"])),
+              pair(("Streak", f"{stats['streak']}d"), ("Best streak", f"{stats['best']}d"))]
+    y0 = 80
+    for i, segs in enumerate(lines):
+        if not segs:
+            continue
+        y, cx, g = y0 + i * lh, ix, []
+        for text, color, bold in segs:
+            g.append(mono_text(f"{cx:.1f}", f"{y:.1f}", text, size, color, 'font-weight="700"' if bold else ""))
+            cx += len(text) * cw
+        body.append(f'<g class="fi" style="animation-delay:{t0 + .25 + i * .045:.2f}s">{"".join(g)}</g>')
+    info_bottom = y0 + len(lines) * lh
+
+    # ASCII avatar
+    if art:
+        asize, alh = 9, 12.4
+        ax, ay = 28 + (300 - len(art[0]) * asize * CW) / 2, 82
+        for i, row in enumerate(art):
+            if row.strip():
+                body.append(f'<g class="fi" style="animation-delay:{t0 + .1 + i * .035:.2f}s">'
+                            + mono_text(f"{ax:.1f}", f"{ay + i * alh:.1f}", row, asize, N_GREEN, 'fill-opacity=".9"')
+                            + '</g>')
+        info_bottom = max(info_bottom, ay + len(art) * alh)
+
+    # closing prompt
+    py = info_bottom + 26
+    end = t0 + .25 + len(lines) * .045 + .2
+    cx = 28
+    g = []
+    for text, color, bold in host:
+        g.append(mono_text(f"{cx:.1f}", f"{py:.1f}", text, 13, color, 'font-weight="700"' if bold else ""))
+        cx += len(text) * 13 * CW
+    g.append(f'<rect class="blink" x="{cx + 2:.1f}" y="{py - 11.5:.1f}" width="7.8" height="15" fill="{N_BLUE}"/>')
+    body.append(f'<g class="fi" style="animation-delay:{end:.2f}s">{"".join(g)}</g>')
+    h = int(py + 26)
+    return window(w, h, "\n".join(body), f"neofetch — {u['name']} (@{u['login']})",
+                  titlebar=False, border="#388bfd")
+
+
+def ls_card(repos):
+    w, top, step = 900, 104, 37
+    h = top + len(repos) * step + 14
+    cmd, t0 = typed_command(40, 66, [("$ ", N_GREEN, True)], "ls ~/projects", uid="ls")
+    body = [cmd]
+    for i, r in enumerate(repos):
+        y, d = top + i * step, t0 + .2 + i * .1
+        lang = r["primaryLanguage"] or {"name": "?", "color": "#8b949e"}
+        star = f'★ {r["stargazerCount"]}'
+        body.append(f'<g class="fu" style="animation-delay:{d:.2f}s">'
+                    + mono_text(40, y + 4, "drwx", 11, N_GREEN, fit=False)
+                    + lang_icon(90, y - 8, lang["name"], lang["color"])
+                    + mono_text(114, y + 4.5, trunc(r["name"], 19) + "/", 13, N_BLUE, 'font-weight="700"', fit=False)
+                    + f'<text x="300" y="{y + 4}" font-family="{SANS}" font-size="11.5" fill="{N_MUTED}">'
+                    f'{esc(trunc(r["description"], 62))}</text>'
+                    + mono_text(w - 40, y + 4, star, 11, N_GREEN, 'text-anchor="end" font-weight="700"', fit=False)
+                    + (f'<line x1="40" y1="{y + 19}" x2="{w - 40}" y2="{y + 19}" stroke="#21262d"/>'
+                       if i < len(repos) - 1 else "")
+                    + '</g>')
+    return window(w, h, "\n".join(body), "ls ~/projects: " + ", ".join(r["name"] for r in repos))
+
+
+def cat_languages_card(langs):
+    w, rows, top, step = 900, langs[:MAX_LANGS], 106, 29
+    h = top + len(rows) * step + 10
+    cmd, t0 = typed_command(40, 66, [("$ ", N_GREEN, True)], "cat languages.txt", uid="cat")
+    body = [cmd]
+    bx, bw = 220, 560
+    peak = rows[0][1] if rows else 1
+    for i, (name, pct, color) in enumerate(rows):
+        y, d = top + i * step, t0 + .2 + i * .1
+        body.append(f'<g class="fu" style="animation-delay:{d:.2f}s">'
+                    + lang_icon(40, y - 12, name, color, 17)
+                    + f'<text x="66" y="{y + 1}" font-family="{SANS}" font-size="13" font-weight="700" fill="{N_TEXT}">{esc(name)}</text>'
+                    + f'<rect x="{bx}" y="{y - 9}" width="{bw}" height="11" rx="5.5" fill="{N_LINE}"/>'
+                    + mono_text(w - 40, y + 1, f"{pct:.0f}%", 11.5, N_MUTED, 'text-anchor="end" font-weight="700"', fit=False)
+                    + '</g>')
+        body.append(f'<rect x="{bx}" y="{y - 9}" width="0" height="11" rx="5.5" fill="{color}">'
+                    f'<animate attributeName="width" values="0;{bw * pct / peak:.1f}" dur="1.1s" begin="{d + .15:.2f}s" '
+                    f'fill="freeze" calcMode="spline" keySplines=".2 .8 .2 1" keyTimes="0;1"/></rect>')
+    return window(w, h, "\n".join(body), "Languages: " + ", ".join(f"{n} {p:.0f}%" for n, p, _ in rows))
+
+
+def gitlog_card(cal, stats, weeks_shown=26):
+    w, h = 900, 262
+    levels = {"NONE": "#161b22", "FIRST_QUARTILE": "#0e4429", "SECOND_QUARTILE": "#006d32",
+              "THIRD_QUARTILE": "#26a641", "FOURTH_QUARTILE": "#39d353"}
+    cmd, t0 = typed_command(40, 66, [("$ ", N_GREEN, True)], f"git log --since={weeks_shown}.weeks", uid="log")
+    body = [cmd]
+    step, cell, x0, y0 = 14.5, 11.5, 40, 98
+    for wi, week in enumerate(cal["weeks"][-weeks_shown:]):
+        for day in week["contributionDays"]:
+            wd = datetime.fromisoformat(day["date"]).isoweekday() % 7
+            body.append(f'<rect class="fi" style="animation-delay:{t0 + wi * .03:.2f}s" x="{x0 + wi * step:.1f}" '
+                        f'y="{y0 + wd * step:.1f}" width="{cell}" height="{cell}" rx="2.5" fill="{levels[day["contributionLevel"]]}">'
+                        f'<title>{day["contributionCount"]} on {day["date"]}</title></rect>')
+    facts = [("STREAK", plural(stats["streak"], "day")), ("LONGEST", plural(stats["best"], "day")),
+             ("CONTRIBUTIONS · 1Y", stats["contrib"])]
+    sx = x0 + weeks_shown * step + 60
+    for i, (k, v) in enumerate(facts):
+        y = 104 + i * 50
+        body.append(f'<g class="fu" style="animation-delay:{t0 + .3 + i * .15:.2f}s">'
+                    + mono_text(sx, y, k, 9.5, N_MUTED, 'letter-spacing="1.5"', fit=False)
+                    + f'<text x="{sx}" y="{y + 24}" font-family="{SANS}" font-size="21" font-weight="700" fill="{N_TEXT}">{esc(v)}</text>'
+                    + '</g>')
+    return window(w, h, "\n".join(body), f"Streak {stats['streak']}d, longest {stats['best']}d, "
+                                         f"{stats['contrib']} contributions in the last year")
+
+
 # ── main ────────────────────────────────────────────────────────────────────
 def main():
     u = fetch_user()
@@ -499,6 +725,18 @@ def main():
              "projects.svg": projects_card(featured),
              "languages.svg": languages_card(langs),
              "contributions.svg": contributions_card(cal)}
+
+    streak, best = streaks(days)
+    stats = {"repos": u["repositories"]["totalCount"], "stars": sum(r["stargazerCount"] for r in repos),
+             "followers": u["followers"]["totalCount"], "following": u["following"]["totalCount"],
+             "contrib": cal["totalContributions"], "streak": streak, "best": best,
+             "active": sum(1 for d in days if d["contributionCount"] > 0)}
+    recent = sorted((r for r in repos if r["description"]), key=lambda r: r["pushedAt"], reverse=True)[:LS_COUNT]
+    (OUT / "neofetch").mkdir(exist_ok=True)
+    files |= {"neofetch/neofetch.svg": neofetch_card(u, langs, art, stats),
+              "neofetch/projects.svg": ls_card(recent),
+              "neofetch/languages.svg": cat_languages_card(langs),
+              "neofetch/gitlog.svg": gitlog_card(cal, stats)}
     for name, svg in files.items():
         (OUT / name).write_text(svg, encoding="utf-8")
         print(f"wrote assets/{name} ({len(svg) / 1024:.0f} KiB)")
