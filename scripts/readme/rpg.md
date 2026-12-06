@@ -1,9 +1,5 @@
 <img src="assets/rpg/character.svg" width="100%" alt="{name} — character sheet"/>
 
-[GitHub](https://github.com/{owner})
-
-<br/>
-
 <img src="assets/rpg/quest-log.svg" alt="QUEST LOG"/>
 
 {quest_log}

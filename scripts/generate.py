@@ -837,15 +837,15 @@ def pixel_heading(text, px=3, color=N_GREEN):
 
 
 def inventory_card(langs):
-    w, cols, tw, th, gap = 900, 3, 284, 52, 22
+    w, cols, tw, th, gap = INV_W, 3, INV_TILE, 52, INV_GAP
     items = langs[:MAX_LANGS]
     rows = math.ceil(len(items) / cols)
-    h = rows * th + (rows - 1) * 14 + 4
+    h = rows * th + (rows - 1) * INV_ROW_GAP + 4
     body = []
     for i, (name, pct, color) in enumerate(items):
-        x, y = 2 + (i % cols) * (tw + gap), 2 + (i // cols) * (th + 14)
+        x, y = (i % cols) * (tw + gap), 2 + (i // cols) * (th + INV_ROW_GAP)
         body.append(f'<g class="fu" style="animation-delay:{.1 + i * .1:.2f}s">'
-                    f'<rect x="{x}" y="{y}" width="{tw}" height="{th}" rx="6" fill="#161b22" stroke="{N_LINE}"/>'
+                    f'<rect x="{x + 1}" y="{y}" width="{tw - 2}" height="{th}" rx="6" fill="#161b22" stroke="{N_LINE}"/>'
                     + lang_icon(x + 11, y + 11, name, color, 30)
                     + f'<text x="{x + 52}" y="{y + 23}" font-family="{SANS}" font-size="13" font-weight="700" fill="{N_TEXT}">{esc(name)}</text>'
                     + mono_text(x + 52, y + 40, f"{pct:.0f}% of my code", 10, N_MUTED, fit=False) + '</g>')
@@ -864,14 +864,40 @@ def adventure_card(cal, stats):
     return rpg_frame(900, 246, body, f"Adventure log: {stats['contrib']} XP this year")
 
 
-def quest_log(repos):
-    """Main quests: the featured (pinned) repos as clickable Markdown."""
-    out = []
-    for i, r in enumerate(repos, 1):
-        lang = f" · `{r['primaryLanguage']['name']}`" if r["primaryLanguage"] else ""
-        out.append(f"**{i}. [{r['name']}]({r['url']})**{lang} · ★ {r['stargazerCount']} · "
-                   f"updated {ago(r['pushedAt'])}  \n{esc(r['description'] or '')}")
-    return "\n\n".join(out) or "No open quests. Resting at the inn."
+INV_W, INV_TILE, INV_GAP, INV_ROW_GAP = 900, 284, 22, 14   # shared by inventory and quest tiles
+
+
+def quest_tile(repo, col, cols=3):
+    """One clickable quest tile; columns 0..cols-2 carry the gap on their right so
+    tiles laid side by side line up with the inventory grid."""
+    tw, th = INV_TILE, 66
+    w, h = tw + (INV_GAP if col < cols - 1 else 0), th + INV_ROW_GAP
+    lang = repo["primaryLanguage"] or {"name": "?", "color": "#8b949e"}
+    meta = f"{lang['name']} · ★ {repo['stargazerCount']} · {ago(repo['pushedAt'])}"
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" role="img" aria-label="{esc(repo['name'])}">
+<title>{esc(repo['name'])}: {esc(repo['description'] or '')}</title>
+<style>{BASE_CSS}</style>
+<g class="fu" style="animation-delay:{.1 + col * .1:.2f}s">
+<rect x="1" y="1" width="{tw - 2}" height="{th - 2}" rx="6" fill="#161b22" stroke="{N_LINE}"/>
+{lang_icon(12, 18, lang['name'], lang['color'], 30)}
+<text x="52" y="22" font-family="{SANS}" font-size="13" font-weight="700" fill="{N_TEXT}">{esc(trunc(repo['name'], 27))}</text>
+<text x="52" y="38" font-family="{SANS}" font-size="10.5" fill="{N_MUTED}">{esc(trunc(repo['description'], 38))}</text>
+{mono_text(52, 54, meta, 9.5, N_GREEN, 'fill-opacity=".85"', fit=False)}
+</g>
+</svg>
+"""
+
+
+def quest_log(repos, cols=3):
+    """HTML grid of linked quest tiles, with widths matching the inventory card."""
+    rows = []
+    for start in range(0, len(repos), cols):
+        cells = []
+        for col, (i, r) in enumerate(enumerate(repos[start:start + cols], start + 1)):
+            pct = (INV_TILE + (INV_GAP if col < cols - 1 else 0)) / INV_W * 100
+            cells.append(f'<a href="{r["url"]}"><img src="assets/rpg/quest-{i}.svg" width="{pct:.2f}%" alt="{esc(r["name"])}"/></a>')
+        rows.append("".join(cells))
+    return "<p>" + "<br/>".join(rows) + "</p>" if rows else "No open quests. Resting at the inn."
 
 
 # ── main ────────────────────────────────────────────────────────────────────
@@ -931,6 +957,9 @@ def main():
               "rpg/inventory-title.svg": pixel_heading("INVENTORY"),
               "rpg/inventory.svg": inventory_card(langs),
               "rpg/adventure.svg": adventure_card(cal, stats)}
+    for f in (OUT / "rpg").glob("quest-*.svg"):
+        f.unlink()  # drop tiles of repos that are no longer featured
+    files |= {f"rpg/quest-{i}.svg": quest_tile(r, (i - 1) % 3) for i, r in enumerate(featured, 1)}
     for name, svg in files.items():
         (OUT / name).write_text(svg, encoding="utf-8")
         print(f"wrote assets/{name} ({len(svg) / 1024:.0f} KiB)")
