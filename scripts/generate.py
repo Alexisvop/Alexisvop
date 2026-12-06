@@ -1,0 +1,508 @@
+#!/usr/bin/env python3
+"""Generate the animated SVG cards used by the profile README.
+
+Reads live data from the GitHub GraphQL API and writes assets/*.svg.
+Token: GH_TOKEN or GITHUB_TOKEN env var; locally falls back to `gh auth token`.
+Pillow is optional (only used to turn the avatar into ASCII art).
+"""
+import base64
+import hashlib
+import html
+import json
+import math
+import os
+import subprocess
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+
+# ── Editable profile content ────────────────────────────────────────────────
+LOGIN = os.environ.get("PROFILE_LOGIN", "Alexisvop")
+ROLE = None                      # None → uses your GitHub bio
+STATUS = "Building | Learning | Shipping"
+FEATURED = []                    # repo names; empty → your pinned repos
+MAX_LANGS = 5                    # rows in the Language Stack card
+# ────────────────────────────────────────────────────────────────────────────
+
+OUT = Path(__file__).resolve().parent.parent / "assets"
+NOW = datetime.now(timezone.utc)
+
+G1, G2, G3 = "#22c55e", "#4ade80", "#86efac"
+DIM, BORDER, PANEL = "#2f6b45", "#1f9d4c", "#07110b"
+MONO = "ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace"
+SANS = "'Segoe UI',Ubuntu,'Helvetica Neue',Helvetica,Arial,sans-serif"
+CW = 0.6  # monospace glyph width / font size
+
+QUERY = """
+query($login: String!) {
+  user(login: $login) {
+    name login bio location avatarUrl(size: 200)
+    followers { totalCount }
+    pinnedItems(first: 6, types: REPOSITORY) { nodes { ... on Repository { ...R } } }
+    repositories(first: 100, ownerAffiliations: OWNER, privacy: PUBLIC, isFork: false) {
+      totalCount nodes { ...R }
+    }
+    contributionsCollection { contributionCalendar {
+      totalContributions
+      weeks { contributionDays { contributionCount contributionLevel date } }
+    } }
+  }
+}
+fragment R on Repository {
+  name description url stargazerCount pushedAt
+  repositoryTopics(first: 6) { nodes { topic { name } } }
+  primaryLanguage { name color }
+  languages(first: 10, orderBy: {field: SIZE, direction: DESC}) {
+    totalSize edges { size node { name color } }
+  }
+}
+"""
+
+
+# ── helpers ─────────────────────────────────────────────────────────────────
+def token():
+    for var in ("GH_TOKEN", "GITHUB_TOKEN"):
+        if os.environ.get(var):
+            return os.environ[var]
+    return subprocess.run(["gh", "auth", "token"], capture_output=True,
+                          text=True, check=True).stdout.strip()
+
+
+def fetch_user():
+    req = urllib.request.Request(
+        "https://api.github.com/graphql",
+        data=json.dumps({"query": QUERY, "variables": {"login": LOGIN}}).encode(),
+        headers={"Authorization": f"bearer {token()}", "User-Agent": "profile-cards"},
+    )
+    with urllib.request.urlopen(req, timeout=30) as r:
+        data = json.load(r)
+    if data.get("errors"):
+        raise SystemExit(f"GraphQL error: {data['errors']}")
+    return data["data"]["user"]
+
+
+def fetch_bytes(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "profile-cards"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return r.read(), r.headers.get_content_type()
+
+
+def esc(s):
+    return html.escape(str(s), quote=True)
+
+
+def trunc(s, n):
+    s = (s or "").strip()
+    return s if len(s) <= n else s[: n - 1].rstrip() + "…"
+
+
+def wrap(s, width, lines):
+    words, out = (s or "").split(), []
+    while words and len(out) < lines - 1:
+        cur = words.pop(0)
+        while words and len(cur) + 1 + len(words[0]) <= width:
+            cur += " " + words.pop(0)
+        out.append(cur)
+    if words:
+        out.append(trunc(" ".join(words), width))
+    return out
+
+
+def rnd(key):
+    """Deterministic pseudo-random in [0,1) so regenerated files only change with data."""
+    return int(hashlib.md5(key.encode()).hexdigest()[:8], 16) / 0xFFFFFFFF
+
+
+def readable(color):
+    """Lighten colours that are too dark to read on the near-black background."""
+    color = (color or "#8b949e").lstrip("#")
+    r, g, b = (int(color[i:i + 2], 16) for i in (0, 2, 4))
+    lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
+    if lum < 0.35:
+        k = 0.45
+        r, g, b = (int(c + (255 - c) * k) for c in (r, g, b))
+    return f"#{r:02x}{g:02x}{b:02x}"
+
+
+def ago(iso):
+    days = (NOW - datetime.fromisoformat(iso.replace("Z", "+00:00"))).days
+    if days < 1:
+        return "today"
+    if days < 30:
+        return f"{days}d ago"
+    if days < 365:
+        return f"{days // 30}mo ago"
+    return f"{days // 365}y ago"
+
+
+def mono_text(x, y, s, size, fill, extra="", fit=True):
+    """Monospace text forced to its nominal width so animations line up in any font."""
+    length = f' textLength="{len(s) * size * CW:.1f}" lengthAdjust="spacing"' if fit and s else ""
+    return (f'<text x="{x}" y="{y}" font-family="{MONO}" font-size="{size}" fill="{fill}"'
+            f' xml:space="preserve"{length} {extra}>{esc(s)}</text>')
+
+
+BASE_CSS = """
+@keyframes driftA{50%{transform:translate(70px,25px)}}
+@keyframes driftB{50%{transform:translate(-80px,-15px)}}
+@keyframes driftC{50%{transform:translate(-35px,-35px)}}
+@keyframes blink{0%,49%{opacity:1}50%,100%{opacity:0}}
+@keyframes pulse{0%,100%{opacity:.35}50%{opacity:1}}
+@keyframes fi{from{opacity:0}to{opacity:1}}
+@keyframes fu{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.ga{animation:driftA 14s ease-in-out infinite}
+.gb{animation:driftB 18s ease-in-out infinite}
+.gc{animation:driftC 16s ease-in-out infinite}
+.blink{animation:blink 1.05s step-end infinite}
+.pulse{animation:pulse 2.4s ease-in-out infinite}
+.fi{animation:fi .6s ease-out both}
+.fu{animation:fu .6s cubic-bezier(.2,.8,.2,1) both}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+"""
+
+
+def card(w, h, body, label, css="", defs=""):
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" role="img" aria-label="{esc(label)}">
+<title>{esc(label)}</title>
+<style>{BASE_CSS}{css}</style>
+<defs>
+<radialGradient id="gA"><stop offset="0" stop-color="#16a34a" stop-opacity=".75"/><stop offset="1" stop-color="#16a34a" stop-opacity="0"/></radialGradient>
+<radialGradient id="gB"><stop offset="0" stop-color="#a3a312" stop-opacity=".45"/><stop offset="1" stop-color="#a3a312" stop-opacity="0"/></radialGradient>
+<radialGradient id="gC"><stop offset="0" stop-color="#4c1d95" stop-opacity=".7"/><stop offset="1" stop-color="#4c1d95" stop-opacity="0"/></radialGradient>
+<clipPath id="frame"><rect x="1" y="1" width="{w - 2}" height="{h - 2}" rx="18"/></clipPath>
+{defs}
+</defs>
+<rect x="1" y="1" width="{w - 2}" height="{h - 2}" rx="18" fill="#050906"/>
+<g clip-path="url(#frame)">
+<ellipse class="ga" cx="{w * .22:.0f}" cy="0" rx="300" ry="150" fill="url(#gA)"/>
+<ellipse class="gb" cx="{w * .58:.0f}" cy="{h}" rx="280" ry="120" fill="url(#gB)"/>
+<ellipse class="gc" cx="{w}" cy="{h * .8:.0f}" rx="220" ry="180" fill="url(#gC)"/>
+{body}
+</g>
+<rect x="1" y="1" width="{w - 2}" height="{h - 2}" rx="18" fill="none" stroke="{BORDER}" stroke-opacity=".85"/>
+</svg>
+"""
+
+
+def panel(x, y, w, h, rx=14):
+    return (f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{rx}" fill="{PANEL}" '
+            f'fill-opacity=".55" stroke="{BORDER}" stroke-opacity=".55"/>')
+
+
+# ── data shaping ────────────────────────────────────────────────────────────
+def language_stack(repos):
+    """Repository-weighted: each repo contributes its language shares, summing to 1."""
+    totals, colors = {}, {}
+    for r in repos:
+        size = r["languages"]["totalSize"]
+        for e in r["languages"]["edges"] if size else []:
+            n = e["node"]["name"]
+            totals[n] = totals.get(n, 0) + e["size"] / size
+            colors[n] = e["node"]["color"]
+    grand = sum(totals.values()) or 1
+    ranked = sorted(totals.items(), key=lambda kv: -kv[1])
+    return [(n, v / grand * 100, colors[n] or "#8b949e") for n, v in ranked]
+
+
+def ascii_avatar(img_bytes, cols=52, rows=24):
+    try:
+        from io import BytesIO
+        from PIL import Image, ImageOps
+    except ImportError:
+        return None
+    ramp = " .:-=+*#%@"
+    img = Image.open(BytesIO(img_bytes)).convert("L")
+    img = ImageOps.autocontrast(img.resize((cols, rows)), cutoff=2)
+    px = img.load()
+    def glyph(v):  # drop the darkest third so the background reads as empty space
+        return " " if v < 85 else ramp[min(len(ramp) - 1, 1 + (v - 85) * (len(ramp) - 1) // 171)]
+    return ["".join(glyph(px[x, y]) for x in range(cols)) for y in range(rows)]
+
+
+# ── cards ───────────────────────────────────────────────────────────────────
+def header_card(u, langs, avatar_uri):
+    w, h = 900, 250
+    login, bio = u["login"].lower(), ROLE or u["bio"] or ""
+    body = [panel(24, 22, w - 48, h - 44, 16)]
+    cx, cy, r = 112, 100, 46
+
+    body.append(f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="none" stroke="{G1}" stroke-width="2">'
+                f'<animate attributeName="r" values="{r};{r + 16}" dur="2.6s" repeatCount="indefinite"/>'
+                f'<animate attributeName="stroke-opacity" values=".7;0" dur="2.6s" repeatCount="indefinite"/></circle>')
+    if avatar_uri:
+        body.append(f'<image href="{avatar_uri}" x="{cx - r}" y="{cy - r}" width="{2 * r}" height="{2 * r}" '
+                    f'clip-path="url(#av)" preserveAspectRatio="xMidYMid slice"/>')
+    body.append(f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="none" stroke="{G1}" stroke-width="3"/>')
+
+    body.append(f'<g class="fu" style="animation-delay:.1s">'
+                + mono_text(180, 80, f"@{login}", 12, G2, 'font-weight="700" letter-spacing="3"', fit=False)
+                + '</g>')
+    body.append(f'<path d="M300 66 Q 420 52 520 82" fill="none" stroke="{G1}" stroke-opacity=".55" '
+                f'stroke-width="1.5" stroke-dasharray="260" stroke-dashoffset="260">'
+                f'<animate attributeName="stroke-dashoffset" values="260;0" dur="1.6s" begin=".3s" fill="freeze"/></path>')
+    body.append(f'<text class="fu" style="animation-delay:.2s" x="178" y="132" font-family="{SANS}" '
+                f'font-size="46" font-weight="800" letter-spacing="-1" fill="url(#shine)">{esc(u["name"] or u["login"])}</text>')
+
+    # typing bio
+    size, bio = 15, trunc(bio, 62)
+    cw, start, n = size * CW, 180, len(bio)
+    steps = ";".join(f"{i * cw:.1f}" for i in range(n + 1))
+    xs = ";".join(f"{start + i * cw + 2:.1f}" for i in range(n + 1))
+    dur = max(1.0, n * 0.055)
+    body.append(f'<clipPath id="type"><rect x="{start}" y="146" width="0" height="24">'
+                f'<animate attributeName="width" values="{steps}" calcMode="discrete" dur="{dur:.2f}s" begin=".8s" fill="freeze"/>'
+                f'</rect></clipPath>')
+    body.append(f'<g clip-path="url(#type)">{mono_text(start, 164, bio, size, G3)}</g>')
+    body.append(f'<rect class="blink" x="{start + 2}" y="150" width="8" height="17" fill="{G2}">'
+                f'<animate attributeName="x" values="{xs}" calcMode="discrete" dur="{dur:.2f}s" begin=".8s" fill="freeze"/></rect>')
+
+    # language chips
+    x = 56
+    for i, (name, _, _) in enumerate(langs[:4]):
+        cwid = max(96, int(len(name) * 7.4 + 40))
+        body.append(f'<g class="fu" style="animation-delay:{1.0 + i * .15:.2f}s">'
+                    f'<rect x="{x}" y="180" width="{cwid}" height="26" rx="13" fill="{G1}" fill-opacity=".06" '
+                    f'stroke="{G1}" stroke-opacity=".6"/>'
+                    f'<text x="{x + 14}" y="197" font-family="{SANS}" font-size="12" font-weight="700" fill="{G2}">{esc(name)}</text></g>')
+        x += cwid + 14
+
+    body.append(f'<circle class="pulse" cx="{w - 70}" cy="78" r="4" fill="{G1}"/>')
+    defs = (f'<clipPath id="av"><circle cx="{cx}" cy="{cy}" r="{r}"/></clipPath>'
+            f'<linearGradient id="shine" x1="0" x2="1"><stop offset="0" stop-color="{G1}"/>'
+            f'<stop offset=".45" stop-color="{G1}"/><stop offset=".5" stop-color="#bbf7d0"/>'
+            f'<stop offset=".55" stop-color="{G1}"/><stop offset="1" stop-color="{G1}"/>'
+            f'<animateTransform attributeName="gradientTransform" type="translate" values="-1 0;1 0" '
+            f'dur="4s" repeatCount="indefinite"/></linearGradient>')
+    return card(w, h, "\n".join(body), f"{u['name']} (@{u['login']}) — {bio}", defs=defs)
+
+
+def terminal_card(u, info, art):
+    w, h = 900, 470
+    login = u["login"].lower()
+    body = [f'<rect x="0" y="0" width="{w}" height="38" fill="#0b1510" fill-opacity=".85"/>',
+            f'<line x1="0" y1="38" x2="{w}" y2="38" stroke="{BORDER}" stroke-opacity=".6"/>']
+    for i, c in enumerate(("#ff5f56", "#ffbd2e", "#27c93f")):
+        body.append(f'<circle cx="{24 + i * 18}" cy="19" r="5" fill="{c}"/>')
+    body.append(mono_text(w / 2, 23, f"{login}@github ~ $ ./profile-scan --live", 11, G2,
+                          'text-anchor="middle"', fit=False))
+    body.append(f'<circle class="blink" cx="{w - 62}" cy="19" r="3.5" fill="{G1}"/>'
+                + mono_text(w - 52, 23, "LIVE", 10, G2, 'font-weight="700"', fit=False))
+
+    # VISUAL.MAP
+    body.append(panel(24, 56, 330, 390, 10))
+    body.append(mono_text(40, 76, "VISUAL.MAP", 9, G2, 'font-weight="700" letter-spacing="2"', fit=False))
+    if art:
+        size, lh = 9.5, 13
+        width = len(art[0]) * size * CW
+        x0, y0 = 24 + (330 - width) / 2, 98 + (340 - len(art) * lh) / 2
+        for i, row in enumerate(art):
+            if row.strip():
+                body.append(f'<g class="fi" style="animation-delay:{.2 + i * .05:.2f}s">'
+                            + mono_text(f"{x0:.1f}", f"{y0 + i * lh:.1f}", row, size, G2, 'fill-opacity=".85"')
+                            + '</g>')
+    else:
+        body.append(mono_text(189, 250, "[ no signal ]", 12, DIM, 'text-anchor="middle"', fit=False))
+
+    # SYSTEM.INFO
+    body.append(panel(370, 56, 506, 390, 10))
+    body.append(mono_text(386, 76, "SYSTEM.INFO", 9, G2, 'font-weight="700" letter-spacing="2"', fit=False))
+    for i, (k, v) in enumerate(info):
+        y = 106 + i * 28.5
+        body.append(f'<g class="fu" style="animation-delay:{.3 + i * .09:.2f}s">'
+                    + mono_text(388, y, k, 12, G2, 'font-weight="700"', fit=False)
+                    + mono_text(500, y, "·" * 16, 10, DIM)
+                    + mono_text(612, y, trunc(str(v), 34), 12, G3, fit=False)
+                    + '</g>')
+
+    # CRT lines + scan beam
+    body.append(f'<rect x="0" y="38" width="{w}" height="{h - 38}" fill="url(#crt)"/>')
+    body.append(f'<rect class="scan" x="0" y="-70" width="{w}" height="70" fill="url(#beam)"/>')
+    css = f"@keyframes scan{{from{{transform:translateY(40px)}}to{{transform:translateY({h + 70}px)}}}}" \
+          ".scan{animation:scan 5.5s linear infinite}"
+    defs = (f'<linearGradient id="beam" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{G1}" stop-opacity="0"/>'
+            f'<stop offset=".5" stop-color="{G1}" stop-opacity=".28"/><stop offset="1" stop-color="{G1}" stop-opacity="0"/></linearGradient>'
+            f'<pattern id="crt" width="4" height="4" patternUnits="userSpaceOnUse">'
+            f'<rect width="4" height="1" fill="{G1}" fill-opacity=".05"/></pattern>')
+    return card(w, h, "\n".join(body), f"System info for @{u['login']}", css=css, defs=defs)
+
+
+def donut(cx, cy, repo, uid, delay):
+    r, sw = 22, 7
+    c = 2 * math.pi * r
+    size = repo["languages"]["totalSize"]
+    parts = [(e["size"] / size, e["node"]["color"] or "#8b949e") for e in repo["languages"]["edges"]] if size else []
+    if len(parts) > 4:
+        parts = parts[:4] + [(sum(p for p, _ in parts[4:]), "#6e7681")]
+    out = [f'<mask id="m{uid}"><circle cx="{cx}" cy="{cy}" r="{r}" fill="none" stroke="#fff" stroke-width="{sw + 4}" '
+           f'stroke-dasharray="{c:.2f}" stroke-dashoffset="{c:.2f}" transform="rotate(-90 {cx} {cy})">'
+           f'<animate attributeName="stroke-dashoffset" values="{c:.2f};0" dur="1.3s" begin="{delay:.2f}s" '
+           f'fill="freeze" calcMode="spline" keySplines=".2 .8 .2 1" keyTimes="0;1"/></circle></mask>',
+           f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="none" stroke="#1d2a22" stroke-width="{sw}"/>',
+           f'<g mask="url(#m{uid})" transform="rotate(-90 {cx} {cy})">']
+    off = 0
+    for frac, color in parts:
+        seg = frac * c
+        out.append(f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="none" stroke="{color}" stroke-width="{sw}" '
+                   f'stroke-dasharray="{seg:.2f} {c - seg:.2f}" stroke-dashoffset="{-off:.2f}"/>')
+        off += seg
+    out.append("</g>")
+    pct = f"{round(parts[0][0] * 100)}%" if parts else "—"
+    out.append(f'<text x="{cx}" y="{cy + 3.5}" text-anchor="middle" font-family="{MONO}" font-size="10" '
+               f'font-weight="700" fill="#e6edf3">{pct}</text>')
+    return "".join(out)
+
+
+def projects_card(repos):
+    w = 900
+    cw, ch, gap, top = (w - 48 - 18) / 2, 136, 16, 72
+    rows = math.ceil(len(repos) / 2)
+    h = top + rows * ch + (rows - 1) * gap + 30
+    body = [mono_text(44, 40, "PROJECTS.LIST", 11, G2, 'font-weight="700" letter-spacing="2"', fit=False),
+            mono_text(176, 40, "./projects.sh --all", 10, G3, 'fill-opacity=".6"', fit=False),
+            mono_text(w - 44, 40, f"{len(repos)} projects", 10, G2, 'text-anchor="end"', fit=False),
+            f'<line x1="44" y1="52" x2="{w - 44}" y2="52" stroke="{G1}" stroke-opacity=".5"/>']
+    for i, r in enumerate(repos):
+        x0, y0 = 24 + (i % 2) * (cw + 18), top + (i // 2) * (ch + gap)
+        d = .2 + i * .15
+        g = [f'<g class="fu" style="animation-delay:{d:.2f}s">',
+             f'<rect x="{x0}" y="{y0}" width="{cw}" height="{ch}" rx="10" fill="{PANEL}" fill-opacity=".6" '
+             f'stroke="{BORDER}" stroke-opacity=".6"/>',
+             f'<line x1="{x0}" y1="{y0 + 24}" x2="{x0 + cw}" y2="{y0 + 24}" stroke="{BORDER}" stroke-opacity=".5"/>',
+             mono_text(x0 + 12, y0 + 16, f"• {trunc(r['name'], 40)}", 9.5, G3, fit=False),
+             f'<circle class="pulse" style="animation-delay:{rnd(r["name"]) * 2:.2f}s" cx="{x0 + cw - 14}" cy="{y0 + 12}" r="3" fill="{G1}"/>']
+        title = trunc(r["name"], 27)
+        g.append(mono_text(x0 + 14, y0 + 48, title, 15, G2, 'font-weight="700"'))
+        g.append(f'<rect class="blink" x="{x0 + 18 + len(title) * 9:.1f}" y="{y0 + 45}" width="9" height="2.5" fill="{G2}"/>')
+        for j, line in enumerate(wrap(r["description"] or "No description yet.", 46, 2)):
+            g.append(mono_text(x0 + 14, y0 + 66 + j * 14, line, 10, G3, 'fill-opacity=".85"', fit=False))
+        topics = [t["topic"]["name"] for t in r["repositoryTopics"]["nodes"]][:3] \
+            or ([r["primaryLanguage"]["name"]] if r["primaryLanguage"] else [])
+        tx = x0 + 14
+        for t in topics:
+            tw = len(t) * 5.6 + 18
+            if tx + tw > x0 + cw - 90:
+                break
+            g.append(f'<rect x="{tx:.1f}" y="{y0 + 92}" width="{tw:.1f}" height="16" rx="8" fill="{G1}" '
+                     f'fill-opacity=".07" stroke="{G1}" stroke-opacity=".55"/>')
+            g.append(mono_text(f"{tx + 9:.1f}", y0 + 103.5, t, 8.5, G2, fit=False))
+            tx += tw + 6
+        g.append(f'<text x="{x0 + 14}" y="{y0 + 126}" font-family="{MONO}" font-size="9.5">'
+                 f'<tspan fill="#f472b6">★</tspan><tspan fill="{G3}" font-weight="700"> {r["stargazerCount"]}</tspan>'
+                 f'<tspan fill="{DIM}" dx="8">updated {ago(r["pushedAt"])}</tspan></text>')
+        g.append("</g>")
+        g.append(donut(round(x0 + cw - 50), y0 + 78, r, i, d + .3))
+        body.append("".join(g))
+    return card(w, h, "\n".join(body), "Featured projects")
+
+
+def languages_card(langs):
+    w, rows = 900, langs[:MAX_LANGS]
+    top = 124
+    h = top + len(rows) * 30 + 14
+    body = [panel(24, 20, w - 48, h - 40, 16),
+            f'<text class="fu" x="52" y="62" font-family="{SANS}" font-size="27" font-weight="800" '
+            f'letter-spacing="-.5" fill="{G1}">Language Stack</text>',
+            f'<text class="fu" style="animation-delay:.1s" x="54" y="86" font-family="{SANS}" font-size="12.5" '
+            f'font-weight="700" letter-spacing=".5" fill="{G3}">Repository-weighted technologies</text>',
+            mono_text(w - 96, 60, "> stack.scan", 12, G2, 'text-anchor="end" font-weight="700"', fit=False),
+            f'<rect class="blink" x="{w - 92}" y="50" width="7" height="13" fill="{G2}"/>']
+    bx, bw = 300, w - 300 - 60
+    for i, (name, pct, color) in enumerate(rows):
+        y, d = top + i * 30, .3 + i * .12
+        fill = readable(color)
+        body.append(f'<g class="fu" style="animation-delay:{d:.2f}s">'
+                    f'<circle cx="60" cy="{y - 4}" r="4.5" fill="{fill}"/>'
+                    f'<text x="76" y="{y}" font-family="{SANS}" font-size="13" font-weight="700" fill="{G2}">{esc(name)}</text>'
+                    f'<text x="{bx - 22}" y="{y}" text-anchor="end" font-family="{SANS}" font-size="13" '
+                    f'font-weight="700" fill="{fill}">{pct:.0f}%</text>'
+                    f'<rect x="{bx}" y="{y - 8}" width="{bw}" height="7" rx="3.5" fill="#1c2620"/></g>')
+        final = max(4, bw * pct / 100)
+        body.append(f'<rect x="{bx}" y="{y - 8}" width="0" height="7" rx="3.5" fill="{fill}">'
+                    f'<animate attributeName="width" values="0;{final:.1f}" dur="1.2s" begin="{d + .2:.2f}s" '
+                    f'fill="freeze" calcMode="spline" keySplines=".2 .8 .2 1" keyTimes="0;1"/></rect>')
+    return card(w, h, "\n".join(body), "Language stack: " + ", ".join(f"{n} {p:.0f}%" for n, p, _ in rows))
+
+
+def contributions_card(cal):
+    w, h = 900, 262
+    levels = {"NONE": "#121b15", "FIRST_QUARTILE": "#0e5a27", "SECOND_QUARTILE": "#15803d",
+              "THIRD_QUARTILE": "#22c55e", "FOURTH_QUARTILE": "#4ade80"}
+    weeks = cal["weeks"]
+    step, cell = 14, 11
+    x0, y0 = (w - len(weeks) * step) / 2, 130
+    body = [panel(24, 20, w - 48, h - 40, 16),
+            f'<text class="fu" x="52" y="62" font-family="{SANS}" font-size="27" font-weight="800" '
+            f'letter-spacing="-.5" fill="{G1}">Contribution Activity</text>',
+            f'<text class="fu" style="animation-delay:.1s" x="54" y="86" font-family="{SANS}" font-size="12.5" '
+            f'font-weight="700" fill="{G3}">{cal["totalContributions"]} contributions in the last year</text>']
+    lx = w - 250
+    body.append(f'<text x="{lx}" y="90" font-family="{SANS}" font-size="10" fill="{G3}">Less</text>')
+    for i, c in enumerate(levels.values()):
+        body.append(f'<rect x="{lx + 30 + i * 14}" y="81" width="10" height="10" rx="2" fill="{c}"/>')
+    body.append(f'<text x="{lx + 104}" y="90" font-family="{SANS}" font-size="10" fill="{G3}">More</text>')
+
+    last_month, last_x = None, -99
+    for wi, week in enumerate(weeks):
+        x = x0 + wi * step
+        month = week["contributionDays"][0]["date"][5:7]
+        if month != last_month and x - last_x > 28:
+            name = datetime.strptime(month, "%m").strftime("%b")
+            body.append(f'<text x="{x:.1f}" y="{y0 - 8}" font-family="{SANS}" font-size="9.5" fill="{DIM}">{name}</text>')
+            last_x = x
+        last_month = month
+        for day in week["contributionDays"]:
+            wd = datetime.fromisoformat(day["date"]).isoweekday() % 7
+            lvl = day["contributionLevel"]
+            cls = "fi pulse" if lvl in ("THIRD_QUARTILE", "FOURTH_QUARTILE") else "fi"
+            body.append(f'<rect class="{cls}" style="animation-delay:{wi * .02:.2f}s" x="{x:.1f}" '
+                        f'y="{y0 + wd * step}" width="{cell}" height="{cell}" rx="2" fill="{levels[lvl]}">'
+                        f'<title>{day["contributionCount"]} on {day["date"]}</title></rect>')
+    css = ".fi.pulse{animation:fi .6s ease-out both,pulse 3s ease-in-out 2s infinite}"
+    return card(w, h, "\n".join(body), f"{cal['totalContributions']} contributions in the last year", css=css)
+
+
+# ── main ────────────────────────────────────────────────────────────────────
+def main():
+    u = fetch_user()
+    repos = [r for r in u["repositories"]["nodes"] if r["name"].lower() != u["login"].lower()]
+    by_name = {r["name"]: r for r in repos}
+    featured = [by_name[n] for n in FEATURED if n in by_name] or u["pinnedItems"]["nodes"] or repos[:4]
+    langs = language_stack(repos)
+    cal = u["contributionsCollection"]["contributionCalendar"]
+    days = [d for wk in cal["weeks"] for d in wk["contributionDays"]]
+
+    avatar_uri, art = None, None
+    try:
+        raw, mime = fetch_bytes(u["avatarUrl"])
+        avatar_uri = f"data:{mime};base64,{base64.b64encode(raw).decode()}"
+        art = ascii_avatar(raw)
+    except Exception as e:  # avatar is decoration; never fail the build over it
+        print(f"warning: avatar unavailable: {e}")
+
+    login = u["login"].lower()
+    info = [("Subject", u["name"] or u["login"]),
+            ("Handle", f"@{login}"),
+            ("Role", ROLE or u["bio"] or "—"),
+            ("Location", u["location"] or "—"),
+            ("Status", STATUS),
+            ("Languages", ", ".join(n for n, _, _ in langs[:4])),
+            ("Repositories", u["repositories"]["totalCount"]),
+            ("Contributions", cal["totalContributions"]),
+            ("Stars", sum(r["stargazerCount"] for r in repos)),
+            ("Followers", u["followers"]["totalCount"]),
+            ("Active Days", sum(1 for d in days if d["contributionCount"] > 0)),
+            ("Contact", f"github.com/{login}")]
+
+    OUT.mkdir(exist_ok=True)
+    files = {"header.svg": header_card(u, langs, avatar_uri),
+             "terminal.svg": terminal_card(u, info, art),
+             "projects.svg": projects_card(featured),
+             "languages.svg": languages_card(langs),
+             "contributions.svg": contributions_card(cal)}
+    for name, svg in files.items():
+        (OUT / name).write_text(svg, encoding="utf-8")
+        print(f"wrote assets/{name} ({len(svg) / 1024:.0f} KiB)")
+
+
+if __name__ == "__main__":
+    main()
