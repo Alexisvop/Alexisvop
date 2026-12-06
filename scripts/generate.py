@@ -56,7 +56,7 @@ query($login: String!) {
   }
 }
 fragment R on Repository {
-  name description url stargazerCount pushedAt
+  name description url stargazerCount forkCount pushedAt
   repositoryTopics(first: 6) { nodes { topic { name } } }
   primaryLanguage { name color }
   languages(first: 10, orderBy: {field: SIZE, direction: DESC}) {
@@ -665,10 +665,11 @@ def cat_languages_card(langs):
     return window(w, h, "\n".join(body), "Languages: " + ", ".join(f"{n} {p:.0f}%" for n, p, _ in rows))
 
 
-def streak_panel(cal, facts, x0, y0, t0, weeks_shown=26, empty="#161b22"):
+def streak_panel(cal, facts, x0, y0, t0, weeks_shown=26, empty="#161b22", palette=None,
+                 label_color=N_MUTED):
     """Last `weeks_shown` weeks of contributions plus three big facts to the right."""
-    levels = {"NONE": empty, "FIRST_QUARTILE": "#0e4429", "SECOND_QUARTILE": "#006d32",
-              "THIRD_QUARTILE": "#26a641", "FOURTH_QUARTILE": "#39d353"}
+    levels = palette or {"NONE": empty, "FIRST_QUARTILE": "#0e4429", "SECOND_QUARTILE": "#006d32",
+                         "THIRD_QUARTILE": "#26a641", "FOURTH_QUARTILE": "#39d353"}
     step, cell, out = 14.5, 11.5, []
     for wi, week in enumerate(cal["weeks"][-weeks_shown:]):
         for day in week["contributionDays"]:
@@ -680,7 +681,7 @@ def streak_panel(cal, facts, x0, y0, t0, weeks_shown=26, empty="#161b22"):
     for i, (k, v) in enumerate(facts):
         y = y0 + 6 + i * 50
         out.append(f'<g class="fu" style="animation-delay:{t0 + .3 + i * .15:.2f}s">'
-                   + mono_text(sx, y, k, 9.5, N_MUTED, 'letter-spacing="1.5"', fit=False)
+                   + mono_text(sx, y, k, 9.5, label_color, 'letter-spacing="1.5"', fit=False)
                    + f'<text x="{sx}" y="{y + 24}" font-family="{SANS}" font-size="21" font-weight="700" fill="{N_TEXT}">{esc(v)}</text>'
                    + '</g>')
     return "".join(out)
@@ -900,6 +901,215 @@ def quest_log(repos, cols=3):
     return "<p>" + "<br/>".join(rows) + "</p>" if rows else "No open quests. Resting at the inn."
 
 
+# ── space theme (assets/space/) ─────────────────────────────────────────────
+S_GOLD, S_TEXT, S_MUTED, S_DIM = "#f5c86b", "#eef2ff", "#aeb8d8", "#6b76a0"
+S_PALETTE = {"NONE": "#1a2144", "FIRST_QUARTILE": "#2c3a8f", "SECOND_QUARTILE": "#4a5ad0",
+             "THIRD_QUARTILE": "#93a5ff", "FOURTH_QUARTILE": "#ffd27a"}
+SPACE_CSS = """
+@keyframes twinkle{0%,100%{opacity:.25}50%{opacity:1}}
+.tw{animation:twinkle 3.2s ease-in-out infinite}
+@keyframes glow{0%,100%{opacity:.75;transform:scale(1)}50%{opacity:1;transform:scale(1.08)}}
+.sunglow{animation:glow 4s ease-in-out infinite;transform-box:fill-box;transform-origin:center}
+"""
+
+
+def stars(w, h, seed, n):
+    out = []
+    for i in range(n):
+        x, y = rnd(f"{seed}x{i}") * w, rnd(f"{seed}y{i}") * h
+        r = .5 + rnd(f"{seed}r{i}") ** 3 * 1.3
+        cls = f' class="tw" style="animation-delay:{rnd(f"{seed}d{i}") * 3:.2f}s"' if i % 3 == 0 else ""
+        out.append(f'<circle{cls} cx="{x:.1f}" cy="{y:.1f}" r="{r:.2f}" fill="#fff" fill-opacity=".8"/>')
+    return "".join(out)
+
+
+def space_svg(w, h, body, label, seed, n_stars=None, defs="", rx=14, canvas=None):
+    """Starry card of w×h; `canvas` makes the SVG larger, leaving transparent spacing."""
+    cw, ch = canvas or (w, h)
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="{cw}" height="{ch}" viewBox="0 0 {cw} {ch}" role="img" aria-label="{esc(label)}">
+<title>{esc(label)}</title>
+<style>{BASE_CSS}{SPACE_CSS}</style>
+<defs>
+<linearGradient id="sky" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#060a1c"/><stop offset="1" stop-color="#0d1433"/></linearGradient>
+<clipPath id="card"><rect width="{w}" height="{h}" rx="{rx}"/></clipPath>
+{defs}
+</defs>
+<g clip-path="url(#card)">
+<rect width="{w}" height="{h}" fill="url(#sky)"/>
+{stars(w, h, seed, n_stars or int(w * h / 3500))}
+{body}
+</g>
+</svg>
+"""
+
+
+def planet(r, name, color):
+    color = color or "#8b949e"
+    label = LANG_ABBR.get(name, name[:2])
+    fs = r * (.62 if len(label) > 2 else .8)
+    c = color.lstrip("#")
+    lum = (0.2126 * int(c[:2], 16) + 0.7152 * int(c[2:4], 16) + 0.0722 * int(c[4:], 16)) / 255
+    return (f'<circle r="{r:.1f}" fill="{color}"/><circle r="{r:.1f}" fill="url(#shade)"/>'
+            f'<text y="{fs * .36:.1f}" text-anchor="middle" font-family="{MONO}" font-size="{fs:.1f}" font-weight="800" '
+            f'fill="{"#0d1117" if lum > .55 else "#fff"}">{esc(label)}</text>')
+
+
+def solar_card(u, langs, repos, recent, avatar_uri):
+    w, h, cx, cy = 900, 480, 450, 246
+    login = u["login"].upper()
+    body = [mono_text(30, 34, f"SOLAR SYSTEM · @{login}", 10, S_MUTED, 'letter-spacing="2.5"', fit=False),
+            mono_text(w - 30, h - 20, "planets = languages · moons = repos · comets = recent pushes", 10,
+                      S_MUTED, 'text-anchor="end"', fit=False)]
+    planets = langs[:5]
+    orbits = [(118 + i * 50, (118 + i * 50) * .45) for i in range(len(planets))]
+    for rx, ry in orbits:
+        body.append(f'<ellipse cx="{cx}" cy="{cy}" rx="{rx}" ry="{ry:.1f}" fill="none" stroke="#7d8cc4" '
+                    f'stroke-opacity=".35" stroke-dasharray="2 4"/>')
+
+    # sun
+    body.append(f'<circle class="sunglow" cx="{cx}" cy="{cy}" r="78" fill="url(#sun)"/>')
+    if avatar_uri:
+        body.append(f'<image href="{avatar_uri}" x="{cx - 30}" y="{cy - 30}" width="60" height="60" '
+                    f'clip-path="url(#sunclip)" preserveAspectRatio="xMidYMid slice"/>')
+    body.append(f'<circle cx="{cx}" cy="{cy}" r="30" fill="none" stroke="{S_GOLD}" stroke-width="3"/>')
+
+    # planets with moons, orbiting (outer orbits are slower)
+    for i, ((name, pct, color), (rx, ry)) in enumerate(zip(planets, orbits)):
+        period = 40 * (rx / 118) ** 1.5
+        phase = rnd(name) * period
+        path = f"M{cx - rx} {cy} a{rx} {ry:.1f} 0 1 0 {2 * rx} 0 a{rx} {ry:.1f} 0 1 0 {-2 * rx} 0"
+        r = 9 + pct * .32
+        moons = [x for x in repos if x["primaryLanguage"] and x["primaryLanguage"]["name"] == name][:4]
+        g = [f'<g><animateMotion dur="{period:.1f}s" begin="-{phase:.1f}s" repeatCount="indefinite" path="{path}"/>']
+        for m, repo in enumerate(moons):
+            mr, mp = r + 7 + m * 4, 4 + m * 2.5
+            g.append(f'<g><animateTransform attributeName="transform" type="rotate" from="{m * 90} 0 0" '
+                     f'to="{m * 90 + 360} 0 0" dur="{mp:.1f}s" repeatCount="indefinite"/>'
+                     f'<circle cx="{mr:.1f}" cy="0" r="1.8" fill="#dfe6ff"><title>{esc(repo["name"])}</title></circle></g>')
+        g.append(planet(r, name, color))
+        g.append(mono_text(0, r + 14, f"{name} {pct:.0f}%", 9.5, S_TEXT, 'text-anchor="middle"', fit=False))
+        g.append("</g>")
+        body.append("".join(g))
+
+    # comets: most recently pushed repos streak across the sky
+    for k, repo in enumerate(recent[:2]):
+        x1, y1 = (-80, 90 + k * 230) if k == 0 else (w + 80, 60)
+        x2, y2 = (w + 120, 210 + k * 120) if k == 0 else (-120, 300)
+        dx, dy = x2 - x1, y2 - y1
+        n = math.hypot(dx, dy)
+        tx, ty = -dx / n * 80, -dy / n * 80
+        dur, delay = 15 + k * 4, 2 + k * 6
+        label = mono_text(8 if dx > 0 else -8, -8, trunc(repo["name"], 24), 9.5, S_TEXT,
+                          f'text-anchor="{"start" if dx > 0 else "end"}"', fit=False)
+        body.append(f'<g visibility="hidden"><set attributeName="visibility" to="visible" begin="{delay}s"/>'
+                    f'<animateMotion path="M{x1} {y1} L{x2} {y2}" dur="{dur}s" '
+                    f'begin="{delay}s" repeatCount="indefinite" keyPoints="0;1;1" keyTimes="0;.4;1" calcMode="linear"/>'
+                    f'<linearGradient id="tail{k}" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="{tx:.1f}" y2="{ty:.1f}">'
+                    f'<stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>'
+                    f'<line x1="0" y1="0" x2="{tx:.1f}" y2="{ty:.1f}" stroke="url(#tail{k})" stroke-width="2"/>'
+                    f'<circle r="3" fill="#fff"/>{label}</g>')
+    defs = (f'<radialGradient id="sun"><stop offset="0" stop-color="{S_GOLD}" stop-opacity=".55"/>'
+            f'<stop offset=".45" stop-color="{S_GOLD}" stop-opacity=".18"/><stop offset="1" stop-color="{S_GOLD}" stop-opacity="0"/></radialGradient>'
+            f'<radialGradient id="shade" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#fff" stop-opacity=".25"/>'
+            f'<stop offset="1" stop-color="#000" stop-opacity=".35"/></radialGradient>'
+            f'<clipPath id="sunclip"><circle cx="{cx}" cy="{cy}" r="30"/></clipPath>')
+    return space_svg(w, h, "\n".join(body), f"Solar system of @{u['login']}: "
+                     + ", ".join(f"{n} {p:.0f}%" for n, p, _ in planets), "solar", defs=defs)
+
+
+def sun_card(u, stats, recent, avatar_uri):
+    w, h = 900, 200
+    bio = (ROLE or u["bio"] or "").strip().rstrip(".")
+    if recent:
+        bio = f"{bio}. Working on {recent[0]['name']} right now." if bio else f"Working on {recent[0]['name']} right now."
+    meta = " · ".join(x for x in [u["location"], plural(stats["followers"], "follower"),
+                                  plural(stats["repos"], "repository").replace("repositorys", "repositories"),
+                                  f"★ {stats['stars']} stars"] if x)
+    body = [f'<g class="fu">' + mono_text(36, 46, "THE SUN", 10, S_GOLD, 'font-weight="700" letter-spacing="3"', fit=False),
+            f'<text x="36" y="86" font-family="{SANS}" font-size="28" font-weight="700" letter-spacing="-.5" '
+            f'fill="{S_TEXT}">{esc(u["name"] or u["login"])}</text></g>']
+    for i, line in enumerate(wrap(bio, 58, 2)):
+        body.append(f'<text class="fu" style="animation-delay:{.15 + i * .1:.2f}s" x="36" y="{116 + i * 21}" '
+                    f'font-family="{SANS}" font-size="15" fill="{S_MUTED}">{esc(line)}</text>')
+    body.append(f'<g class="fu" style="animation-delay:.4s">'
+                + mono_text(36, 172, meta, 10.5, S_DIM, fit=False) + '</g>')
+    ax, ay, r = w - 108, h / 2, 50
+    body.append(f'<circle class="sunglow" cx="{ax}" cy="{ay}" r="{r + 26}" fill="url(#sun)"/>')
+    if avatar_uri:
+        body.append(f'<image href="{avatar_uri}" x="{ax - r}" y="{ay - r}" width="{2 * r}" height="{2 * r}" '
+                    f'clip-path="url(#sunclip)" preserveAspectRatio="xMidYMid slice"/>')
+    body.append(f'<circle cx="{ax}" cy="{ay}" r="{r}" fill="none" stroke="{S_GOLD}" stroke-width="3"/>')
+    defs = (f'<radialGradient id="sun"><stop offset=".55" stop-color="{S_GOLD}" stop-opacity=".35"/>'
+            f'<stop offset="1" stop-color="{S_GOLD}" stop-opacity="0"/></radialGradient>'
+            f'<clipPath id="sunclip"><circle cx="{ax}" cy="{ay}" r="{r}"/></clipPath>')
+    return space_svg(w, h, "\n".join(body), f"The sun: {u['name']}. {bio}", "sun", defs=defs)
+
+
+MOON_W, MOON_H, MOON_GAP = 440, 160, 20
+
+
+def moon_tile(repo, i, col):
+    w, h = MOON_W + (MOON_GAP if col == 0 else 0), MOON_H + 16
+    lang = repo["primaryLanguage"] or {"name": "?", "color": "#8b949e"}
+    color = lang["color"] or "#8b949e"
+    body = [f'<g class="fu" style="animation-delay:{.1 + col * .12:.2f}s">',
+            mono_text(26, 34, f"MOON {i:02d}", 10, S_GOLD, 'font-weight="700" letter-spacing="2.5"', fit=False),
+            f'<g transform="translate({MOON_W - 50} 36)"><circle class="tw" r="9" fill="{color}"/>'
+            f'<ellipse rx="15" ry="4" fill="none" stroke="#c8d0f0" stroke-opacity=".8" stroke-width="1.2"/></g>',
+            mono_text(26, 66, trunc(repo["name"], 34), 14, S_TEXT, 'font-weight="700"', fit=False)]
+    for j, line in enumerate(wrap(repo["description"] or "", 52, 2)):
+        body.append(f'<text x="26" y="{92 + j * 17}" font-family="{SANS}" font-size="12" fill="{S_MUTED}">{esc(line)}</text>')
+    counts = f"★ {repo['stargazerCount']}   ⑂ {repo['forkCount']}"
+    lx = 26 + len(counts) * 10.5 * CW + 14
+    body.append(mono_text(26, 140, counts, 10.5, S_MUTED, fit=False))
+    body.append(lang_icon(round(lx, 1), 129, lang["name"], color, 14))
+    body.append(mono_text(f"{lx + 20:.1f}", 140, lang["name"], 10.5, S_MUTED, fit=False))
+    body.append("</g>")
+    # the tile itself is a card; the transparent strip on the right/bottom is grid spacing
+    return space_svg(MOON_W, MOON_H, "\n".join(body), f"Moon {i:02d}: {repo['name']}", f"moon{i}",
+                     n_stars=14, canvas=(w, h))
+
+
+def moon_grid(repos):
+    rows = []
+    for start in range(0, len(repos), 2):
+        cells = []
+        for col, (i, r) in enumerate(enumerate(repos[start:start + 2], start + 1)):
+            pct = (MOON_W + (MOON_GAP if col == 0 else 0)) / (2 * MOON_W + MOON_GAP) * 100
+            cells.append(f'<a href="{r["url"]}"><img src="assets/space/moon-{i}.svg" width="{pct:.2f}%" alt="{esc(r["name"])}"/></a>')
+        rows.append("".join(cells))
+    return "<p>" + "<br/>".join(rows) + "</p>"
+
+
+def planets_card(langs):
+    w, rows, top, step = 900, langs[:MAX_LANGS], 96, 30
+    h = top + len(rows) * step + 18
+    body = [mono_text(36, 48, "PLANETS", 10, S_GOLD, 'font-weight="700" letter-spacing="3"', fit=False)]
+    bx, bw = 220, 560
+    peak = rows[0][1] if rows else 1
+    for i, (name, pct, color) in enumerate(rows):
+        y, d = top + i * step, .2 + i * .1
+        body.append(f'<g class="fu" style="animation-delay:{d:.2f}s">'
+                    + lang_icon(36, y - 12, name, color, 17)
+                    + f'<text x="62" y="{y + 1}" font-family="{SANS}" font-size="13" font-weight="700" fill="{S_TEXT}">{esc(name)}</text>'
+                    + f'<rect x="{bx}" y="{y - 9}" width="{bw}" height="11" rx="5.5" fill="#1d2550"/>'
+                    + mono_text(w - 36, y + 1, f"{pct:.0f}%", 11.5, S_MUTED, 'text-anchor="end" font-weight="700"', fit=False)
+                    + '</g>')
+        body.append(f'<rect x="{bx}" y="{y - 9}" width="0" height="11" rx="5.5" fill="{color}">'
+                    f'<animate attributeName="width" values="0;{bw * pct / peak:.1f}" dur="1.1s" begin="{d + .15:.2f}s" '
+                    f'fill="freeze" calcMode="spline" keySplines=".2 .8 .2 1" keyTimes="0;1"/></rect>')
+    return space_svg(w, h, "\n".join(body), "Planets: " + ", ".join(f"{n} {p:.0f}%" for n, p, _ in rows), "planets")
+
+
+def orbit_card(cal, stats):
+    facts = [("DAYS IN ORBIT", plural(stats["streak"], "day")), ("LONGEST ORBIT", plural(stats["best"], "day")),
+             ("REVOLUTIONS THIS YEAR", stats["contrib"])]
+    body = (mono_text(36, 48, "ORBIT LOG · 26 WEEKS", 10, S_GOLD, 'font-weight="700" letter-spacing="3"', fit=False)
+            + streak_panel(cal, facts, 36, 82, .2, palette=S_PALETTE, label_color=S_MUTED)
+            .replace(f'fill="{N_TEXT}"', f'fill="{S_TEXT}"'))
+    return space_svg(900, 246, body, f"Orbit log: {stats['contrib']} contributions this year", "orbit")
+
+
 # ── main ────────────────────────────────────────────────────────────────────
 def main():
     u = fetch_user()
@@ -957,9 +1167,15 @@ def main():
               "rpg/inventory-title.svg": pixel_heading("INVENTORY"),
               "rpg/inventory.svg": inventory_card(langs),
               "rpg/adventure.svg": adventure_card(cal, stats)}
-    for f in (OUT / "rpg").glob("quest-*.svg"):
+    (OUT / "space").mkdir(exist_ok=True)
+    files |= {"space/solar.svg": solar_card(u, langs, repos, recent, avatar_uri),
+              "space/sun.svg": sun_card(u, stats, recent, avatar_uri),
+              "space/planets.svg": planets_card(langs),
+              "space/orbit.svg": orbit_card(cal, stats)}
+    for f in [*(OUT / "rpg").glob("quest-*.svg"), *(OUT / "space").glob("moon-*.svg")]:
         f.unlink()  # drop tiles of repos that are no longer featured
     files |= {f"rpg/quest-{i}.svg": quest_tile(r, (i - 1) % 3) for i, r in enumerate(featured, 1)}
+    files |= {f"space/moon-{i}.svg": moon_tile(r, i, (i - 1) % 2) for i, r in enumerate(featured, 1)}
     for name, svg in files.items():
         (OUT / name).write_text(svg, encoding="utf-8")
         print(f"wrote assets/{name} ({len(svg) / 1024:.0f} KiB)")
@@ -996,7 +1212,7 @@ def write_readme(u, featured, recent, quests):
     text = (TEMPLATES / f"{theme}.md").read_text(encoding="utf-8")
     for key, val in {"name": u["name"] or u["login"], "login": u["login"].lower(), "owner": u["login"],
                      "featured_links": links(featured), "recent_links": links(recent),
-                     "quest_log": quests}.items():
+                     "quest_log": quests, "moon_grid": moon_grid(featured)}.items():
         text = text.replace("{" + key + "}", val)
     README.write_text(f"<!-- theme: {theme} · generated by scripts/generate.py, edit scripts/readme/{theme}.md -->\n"
                       + text, encoding="utf-8")

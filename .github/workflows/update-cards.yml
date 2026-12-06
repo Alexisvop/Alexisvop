@@ -10,7 +10,7 @@ on:
         required: false
         default: ""
         type: choice
-        options: ["", "first", "green", "neofetch", "rpg"]
+        options: ["", "first", "green", "neofetch", "rpg", "space"]
   push:
     branches: [main]
     paths: ["scripts/**", ".github/workflows/update-cards.yml"]
