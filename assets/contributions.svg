@@ -417,6 +417,7 @@
 <rect class="fi pulse" style="animation-delay:1.02s" x="793.0" y="214" width="11" height="11" rx="2" fill="#4ade80"><title>22 on 2026-12-05</title></rect>
 <text x="807.0" y="122" font-family="'Segoe UI',Ubuntu,'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="9.5" fill="#2f6b45">Dec</text>
 <rect class="fi" style="animation-delay:1.04s" x="807.0" y="130" width="11" height="11" rx="2" fill="#121b15"><title>0 on 2026-12-06</title></rect>
+<rect class="fi" style="animation-delay:1.04s" x="807.0" y="144" width="11" height="11" rx="2" fill="#121b15"><title>0 on 2026-12-07</title></rect>
 </g>
 <rect x="1" y="1" width="898" height="260" rx="18" fill="none" stroke="#1f9d4c" stroke-opacity=".85"/>
 </svg>
